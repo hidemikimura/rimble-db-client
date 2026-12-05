@@ -1,6 +1,8 @@
 //! In-app updates: asks rimble-db-client.io for the latest release, downloads the
 //! zipped app, verifies it (size, SHA-256, and an Apple Developer ID signature from
-//! our own team) and swaps it in place of the running bundle.
+//! the same team that signed the running app) and swaps it in place of the running
+//! bundle. The team is read from the running app's own signature, so the source
+//! holds no identifier, and a build without a Developer ID signature never updates.
 //!
 //! Only system tools are used (curl, ditto, codesign, PlistBuddy, open), so the app
 //! carries no HTTP or archive code of its own.
@@ -11,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use rimble_core::update::{self, Manifest};
 
-/// Apple team whose Developer ID must have signed an update.
-const TEAM_ID: &str = "UG332QSGD2";
+/// Length of an Apple team identifier, e.g. `A1B2C3D4E5`.
+const TEAM_ID_LEN: usize = 10;
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// First automatic check, a moment after launch so startup stays fast.
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(3);
@@ -120,6 +122,13 @@ fn run(program: &str, args: &[&std::ffi::OsStr]) -> Result<Vec<u8>, String> {
     }
 }
 
+/// Like `run`, but returns stderr, where `codesign -d` prints what it displays.
+fn run_stderr(program: &str, args: &[&std::ffi::OsStr]) -> Result<String, String> {
+    let output = Command::new(program).args(args).output().map_err(|e| format!("{program} を実行できません: {e}"))?;
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    if output.status.success() { Ok(stderr) } else { Err(stderr) }
+}
+
 fn user_agent() -> String {
     format!("User-Agent: Rimble-DB-Client/{APP_VERSION} (macOS)")
 }
@@ -157,6 +166,8 @@ pub fn install(manifest: &Manifest, bundle: &Path) -> Result<(), String> {
     if let Some(problem) = location_problem(bundle) {
         return Err(problem);
     }
+    // Before downloading anything: a development build cannot update itself.
+    let team = own_team_id(bundle)?;
     let parent = bundle.parent().ok_or("アプリの場所がわかりません")?;
     let staging = Staging(parent.join(format!(".rimble-update-{}", std::process::id())));
     std::fs::create_dir_all(&staging.0).map_err(|e| {
@@ -176,7 +187,7 @@ pub fn install(manifest: &Manifest, bundle: &Path) -> Result<(), String> {
     run("ditto", &["-x".as_ref(), "-k".as_ref(), zip.as_os_str(), extracted.as_os_str()])
         .map_err(|e| format!("更新を展開できません: {e}"))?;
     let new_app = find_app(&extracted)?;
-    verify_signature(&new_app)?;
+    verify_signature(&new_app, &team)?;
     verify_version(&new_app, &manifest.version)?;
     swap(bundle, &new_app, &staging.0)
 }
@@ -190,11 +201,35 @@ fn find_app(dir: &Path) -> Result<PathBuf, String> {
         .ok_or_else(|| "更新の中にアプリが見つかりません".to_owned())
 }
 
-/// The update must carry a valid Developer ID signature from our team (and be intact).
-fn verify_signature(app: &Path) -> Result<(), String> {
-    let requirement = format!(
-        "=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"{TEAM_ID}\""
-    );
+/// The team of the running app's Developer ID signature. Fails for ad-hoc or
+/// development signatures, which have no team or no Developer ID certificate.
+fn own_team_id(bundle: &Path) -> Result<String, String> {
+    const NOT_DEVELOPER_ID: &str = "このアプリは Developer ID で署名されていないため、自動更新できません";
+    let shown = run_stderr("codesign", &["-d".as_ref(), "--verbose=2".as_ref(), bundle.as_os_str()])
+        .map_err(|e| format!("アプリの署名を読み取れません: {e}"))?;
+    let team = parse_team_id(&shown).ok_or(NOT_DEVELOPER_ID)?;
+    let requirement = developer_id_requirement(&team);
+    let args = ["--verify".as_ref(), "-R".as_ref(), requirement.as_ref(), bundle.as_os_str()];
+    run("codesign", &args).map_err(|_| NOT_DEVELOPER_ID.to_owned())?;
+    Ok(team)
+}
+
+/// The `TeamIdentifier=` line of `codesign -d` output, if it is a real team ID
+/// (ad-hoc signatures show `not set`).
+fn parse_team_id(codesign_output: &str) -> Option<String> {
+    let team = codesign_output.lines().find_map(|l| l.trim().strip_prefix("TeamIdentifier="))?.trim();
+    let valid = team.len() == TEAM_ID_LEN && team.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
+    valid.then(|| team.to_owned())
+}
+
+/// A code requirement: signed with a Developer ID Application certificate of `team`.
+fn developer_id_requirement(team: &str) -> String {
+    format!("=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"{team}\"")
+}
+
+/// The update must carry a valid Developer ID signature from `team` (and be intact).
+fn verify_signature(app: &Path, team: &str) -> Result<(), String> {
+    let requirement = developer_id_requirement(team);
     let args = ["--verify".as_ref(), "--deep".as_ref(), "--strict".as_ref(), "-R".as_ref(), requirement.as_ref(), app.as_os_str()];
     run("codesign", &args).map(|_| ()).map_err(|e| format!("更新の署名を確認できません: {e}"))
 }
@@ -279,6 +314,22 @@ mod tests {
         let mut u = u;
         u.last_check = Some(start);
         assert_eq!(u.next_check_in(start), CHECK_INTERVAL);
+    }
+
+    #[test]
+    fn team_id_is_read_only_from_a_real_team_signature() {
+        let developer_id = "Executable=/A.app/Contents/MacOS/a\nAuthority=Developer ID Application: X (A1B2C3D4E5)\nTeamIdentifier=A1B2C3D4E5\n";
+        assert_eq!(parse_team_id(developer_id).as_deref(), Some("A1B2C3D4E5"));
+        assert_eq!(parse_team_id("Signature=adhoc\nTeamIdentifier=not set\n"), None);
+        assert_eq!(parse_team_id("Format=app bundle\n"), None);
+        assert_eq!(parse_team_id("TeamIdentifier=A1B2\"C3D4E\n"), None, "nothing that could break the requirement");
+    }
+
+    #[test]
+    fn requirement_names_the_team_and_developer_id() {
+        let r = developer_id_requirement("A1B2C3D4E5");
+        assert!(r.contains("subject.OU] = \"A1B2C3D4E5\""));
+        assert!(r.contains("1.2.840.113635.100.6.1.13"));
     }
 
     #[test]

@@ -62,5 +62,6 @@ cargo run -p rimble-db-client --features dev-tools
 ## 自動更新を手元で試す
 
 - 確認は .app から起動したとき、または `RIMBLE_UPDATE_URL` があるときだけ動く。`http://127.0.0.1:<port>/…` と `http://localhost:` は http でも許す。
-- 入れ替えの検証は Developer ID 署名（チーム `UG332QSGD2`）を要求するので、アドホック署名の .app では最後の段で拒否されるのが正しい動き。
+- チーム ID はソースに書かず、実行中の .app の署名（`codesign -d` の `TeamIdentifier`）から読む。
+  Developer ID で署名されていない .app（`scripts/bundle.sh` のアドホック署名など）は、ダウンロードの前に「Developer ID で署名されていないため、自動更新できません」で止まるのが正しい動き。
 - 試すときは .app を作業用フォルダにコピーし、そこに `latest.json` と zip を置いたローカルサーバーを向ける。`/Applications` のアプリは使わない。

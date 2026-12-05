@@ -4,7 +4,7 @@
 
 ## リリース
 
-前提: キーチェーンに Developer ID Application 証明書（チーム `UG332QSGD2`）、notarytool のプロファイル `rimble-notary`、`gh` にログイン済み。
+前提: キーチェーンに Developer ID Application 証明書、notarytool のプロファイル `rimble-notary`、`gh` にログイン済み。
 
 ```bash
 scripts/release.sh build 0.2.0 notes.md     # 数分かかる。バックグラウンドで実行する
@@ -22,7 +22,7 @@ scripts/release.sh publish 0.2.0 notes.md
 
 - アプリは `https://rimble-db-client.io/api/update` を起動 3 秒後と 24 時間ごとに確認（`rimble-core/src/update.rs` の `UPDATE_URL`）。
 - Worker は GitHub の最新リリースの `latest.json` を 5 分キャッシュして返す。
-- 入れ替え前に、サイズ・SHA-256、Developer ID 署名（同じチーム）、Info.plist の版が `latest.json` と一致することを確かめる。
+- 入れ替え前に、サイズ・SHA-256、Developer ID 署名（実行中のアプリの署名と同じチーム。チーム ID はソースに書かず、起動中のアプリの署名から読む）、Info.plist の版が `latest.json` と一致することを確かめる。
   どれかが違えば中止し、今のアプリを残す。
 - 署名の要件・検証の順序を変えるときは、改ざんした .app とアドホック署名の .app が拒否されることを必ず試す。
 
