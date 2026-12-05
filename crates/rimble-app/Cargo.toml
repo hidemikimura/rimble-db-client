@@ -1,6 +1,6 @@
 [package]
 name = "rimble-db-client"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 description = "Rimble DB Client: a fast, light GUI client for MySQL, MariaDB and PostgreSQL"
 
