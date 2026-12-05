@@ -2,7 +2,7 @@
 //! `RIMBLE_SCRIPT` and saves screenshots, so the UI can be checked without a person.
 //!
 //! Steps are separated by `|`:
-//! `conn:mysql:33306` · `open:<db>:<schema>:<table>` · `where:<clause>` · `visibledbs:<a,b_*>` · `editconn` · `fetchdbs` · `limit:<rows per page>` · `nextpage` · `count` · `query:<db>:<sql>` ·
+//! `conn:mysql:33306` · `open:<db>:<schema>:<table>` · `where:<clause>` · `checkupdate` · `installupdate` · `visibledbs:<a,b_*>` · `editconn` · `fetchdbs` · `limit:<rows per page>` · `nextpage` · `count` · `query:<db>:<sql>` ·
 //! `edit:<row>:<col>:<value>` · `newrow` · `commit` · `export` · `dumpdialog:<db>` · `dump:<db>:<sql path>` ·
 //! `design:<db>:<schema>:<table>` · `newtable:<db>` · `designname:<name>` · `designcol:<name>:<type>` ·
 //! `designindex:<name>:<column>` · `designfk:<name>:<column>:<table>.<column>` · `designapply` · `droptable:<db>:<schema>:<table>` · `confirm` · `shot:<png path>` · `quit`
@@ -227,6 +227,8 @@ fn run_step(step: &str, ctx: &egui::Context, state: &mut State, backend: &Backen
             }
             _ => Vec::new(),
         },
+        ["checkupdate"] => vec![Action::CheckForUpdates { manual: true }],
+        ["installupdate"] => vec![Action::InstallUpdate { confirmed: true }],
         ["where", clause] => {
             if let Some(Tab::Table(t)) = active_tab.and_then(|id| state.tab_mut(project, id)) {
                 t.where_clause = (*clause).to_owned();

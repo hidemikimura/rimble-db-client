@@ -1,5 +1,7 @@
 # Rimble DB Client
 
+ダウンロードとドキュメント: https://rimble-db-client.io
+
 MySQL / MariaDB / PostgreSQL 用の、軽くて速い GUI データベースクライアントです。
 Rust + egui で作られており、Apple Silicon の macOS 26 以降を対象にしています（Intel Mac は対象外）。
 
@@ -23,6 +25,9 @@ Rust + egui で作られており、Apple Silicon の macOS 26 以降を対象�
 - **表示する DB の指定**: 接続設定の「表示する DB」に、ツリーに出すデータベースをカンマ区切りで書けます
   （`*` `?` のワイルドカード可、例: `aqsell, aqsell_*`）。「一覧から選ぶ」でサーバーの DB 一覧からチェックして選べます。
   空ならすべて表示します。同じサーバーに複数プロジェクトの DB がある場合に、対象の DB だけを表示できます。
+- **自動更新**: 起動時と 1 日 1 回、新しいバージョンを確認し、あれば画面上部に「更新して再起動」を出します。
+  ダウンロードした更新は、サイズ・SHA-256 と、同じ開発者の Developer ID 署名を確かめてから入れ替えます。
+  ステータスバー右端のバージョン表示をクリックすると、すぐに確認できます。
 - パスワードは macOS のキーチェーンに保存します。設定ファイルには書きません。
 
 ## 性能の目安（M シリーズ Mac・1280×800 ウィンドウで計測）
@@ -52,7 +57,20 @@ brew install rustup && rustup default stable   # 初回のみ
 scripts/bundle.sh                               # dist/Rimble DB Client.app を作成
 ```
 
-開発中の起動は `cargo run -p rimble-db-client` です。
+開発中の起動は `cargo run -p rimble-db-client` です（.app ではないので自動更新の確認はしません）。
+
+## リリース
+
+Developer ID 証明書と、notarytool の認証情報（`xcrun notarytool store-credentials rimble-notary`）が必要です。
+
+```bash
+scripts/release.sh build 0.2.0 notes.md     # 署名・公証・ステープルして dist/release/0.2.0/ に DMG・zip・latest.json を作成
+scripts/release.sh publish 0.2.0 notes.md   # バージョンをコミットしてタグを付け、GitHub Releases に公開
+```
+
+公開すると、サイトの `/download` が新しい DMG を、`/api/update` が新しい `latest.json` を返すようになり、
+インストール済みのアプリが更新を案内します。サイトは `site/`（Astro Starlight と Cloudflare Worker）で、
+`cd site && npm run deploy` で公開します。
 
 ## 構成
 
@@ -67,11 +85,13 @@ crates/
     dump/          データベースのダンプ（MySQL は SHOW CREATE、PostgreSQL はシステムカタログから DDL を組み立て）
     db/            MySQL・MariaDB（mysql_async）、PostgreSQL（tokio-postgres）。値はテキストプロトコルで文字列のまま扱う
     storage.rs     ~/Library/Application Support/Rimble DB Client/projects.json
+    update.rs      更新情報（latest.json）の検証、バージョン比較、チェックサム
     secrets.rs     キーチェーン
   rimble-app/    egui の GUI
     backend.rs     tokio ランタイムと接続セッション管理（UI スレッドを止めない）
     controller/    UI からの Action を実行
     grid.rs        仮想スクロールの結果グリッド（編集・コピー・並べ替え）
+    update.rs      自動更新（確認・ダウンロード・署名の検証・入れ替え・再起動）
     tabs/ views/ dialogs/
 ```
 
@@ -123,7 +143,6 @@ scripts/test-dbs.sh down
 - SSH トンネル、クライアント証明書、証明書検証
 - テーブル設計での CHECK 制約の編集、列の並べ替え（MySQL の AFTER）、パーティション
 - SQL 補完、クエリ履歴、複数結果セットのタブ表示（現在は最後の結果のみ表示）
-- コード署名・公証（現在はアドホック署名）
 - UTF-8 でないバイナリ値は `0x..` の文字列として表示します。バイナリ列を主キーにしたテーブルの編集や、バイナリ値の INSERT/UPDATE 出力は正しく扱えません
 - 応答しなくなった接続（半開きの TCP）にはタイムアウトがありません。ツリーの「再読み込み」で張り直してください
 - ダンプが出力しないもの: ユーザー・権限、コメント、MySQL のイベント、PostgreSQL のドメイン型・複合型・ポリシー・

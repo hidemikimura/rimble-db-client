@@ -1,0 +1,20 @@
+/* Accent matching the app's blue. */
+:root {
+	--sl-color-accent-low: #10234a;
+	--sl-color-accent: #4c8dff;
+	--sl-color-accent-high: #c7dbff;
+}
+:root[data-theme='light'] {
+	--sl-color-accent-low: #dbe7ff;
+	--sl-color-accent: #2563eb;
+	--sl-color-accent-high: #1e3a8a;
+}
+/* Screenshots: rounded with a subtle border, like the app's islands. */
+.sl-markdown-content img {
+	border-radius: 10px;
+	border: 1px solid var(--sl-color-gray-5);
+}
+.requirements {
+	color: var(--sl-color-gray-3);
+	font-size: var(--sl-text-sm);
+}

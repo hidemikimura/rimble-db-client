@@ -12,6 +12,7 @@ mod sql_highlight;
 mod state;
 mod tabs;
 mod theme;
+mod update;
 mod views;
 
 use eframe::egui;
@@ -51,6 +52,8 @@ impl eframe::App for RimbleApp {
         if let Some(script) = self.script.as_mut() {
             actions.extend(script.tick(ui.ctx(), &mut self.state, &self.backend));
         }
+        actions.extend(controller::update::tick(ui.ctx(), &self.state));
+        views::update_bar(ui, &self.state.updater, &mut actions);
         views::project_bar(ui, &self.state, &mut actions);
         if let Some(project) = self.state.active_project {
             views::project(ui, &mut self.state, project, &mut actions);

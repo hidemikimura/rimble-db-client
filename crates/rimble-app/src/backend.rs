@@ -110,6 +110,21 @@ impl Backend {
         secrets::delete_password(id)
     }
 
+    /// Runs blocking work (no database session) off the UI thread, e.g. downloads.
+    pub fn run_blocking<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+        done: impl FnOnce(&mut State, &Backend, T) + Send + 'static,
+    ) {
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        self.runtime.spawn_blocking(move || {
+            let result = work();
+            let _ = tx.send(Box::new(move |s, b| done(s, b, result)));
+            ctx.request_repaint();
+        });
+    }
+
     /// Runs `op` on the session `key` and passes the result to `done` on the UI thread.
     pub fn run<T: Send + 'static>(
         &self,

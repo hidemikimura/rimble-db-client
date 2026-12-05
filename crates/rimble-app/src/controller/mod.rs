@@ -5,6 +5,7 @@ mod design;
 mod dump;
 mod project;
 mod tab;
+pub mod update;
 
 use crate::actions::Action;
 use crate::backend::Backend;
@@ -50,5 +51,9 @@ pub fn apply(state: &mut State, backend: &Backend, action: Action) {
         | Action::DropTable { .. } => design::apply(state, backend, action),
 
         Action::OpenDump { .. } | Action::StartDump { .. } | Action::CancelDump => dump::apply(state, backend, action),
+
+        Action::CheckForUpdates { .. } | Action::InstallUpdate { .. } | Action::DismissUpdate | Action::OpenUrl(_) => {
+            update::apply(state, backend, action)
+        }
     }
 }

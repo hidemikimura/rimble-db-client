@@ -10,3 +10,4 @@ pub mod result;
 pub mod secrets;
 pub mod sql;
 pub mod storage;
+pub mod update;

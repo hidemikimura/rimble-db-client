@@ -110,6 +110,7 @@ pub struct State {
     pub dialog: Option<Dialog>,
     /// Message shown in the status bar (errors and confirmations).
     pub notice: Option<Notice>,
+    pub updater: crate::update::Updater,
     next_tab_id: u64,
 }
 
@@ -142,6 +143,7 @@ impl State {
             active_project,
             dialog: None,
             notice,
+            updater: crate::update::Updater::default(),
             next_tab_id: 1,
         }
     }

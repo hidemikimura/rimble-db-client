@@ -2,6 +2,9 @@
 //! islands, and a breadcrumb / message bar at the bottom.
 
 mod tree;
+mod update_bar;
+
+pub use update_bar::update_bar;
 
 use eframe::egui::{self, Align2, Key, Margin, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, TextStyle, pos2, vec2};
 use rimble_core::model::Project;
@@ -12,6 +15,7 @@ use crate::icons::{self, Icon};
 use crate::state::{NodeKey, Notice, ProjectView, State};
 use crate::tabs::Tab;
 use crate::theme::{self, ROW_HEIGHT, palette};
+use crate::update::{Status, Updater};
 
 const TREE_DEFAULT_WIDTH: f32 = 300.0;
 const PROJECT_BAR_HEIGHT: f32 = 30.0;
@@ -70,7 +74,7 @@ fn project_segment(ui: &mut egui::Ui, name: &str, active: bool, width: f32) -> e
 pub fn project(ui: &mut egui::Ui, state: &mut State, project_id: Uuid, actions: &mut Vec<Action>) {
     let Some(project) = state.project(project_id).cloned() else { return };
     let crumbs = breadcrumb(&project, state.views.get(&project_id));
-    status_bar(ui, &crumbs, &mut state.notice);
+    status_bar(ui, &crumbs, &mut state.notice, &state.updater, actions);
 
     let view = state.view_mut(project_id);
     let island = theme::island(ui);
@@ -87,7 +91,7 @@ pub fn project(ui: &mut egui::Ui, state: &mut State, project_id: Uuid, actions: 
     });
 }
 
-fn status_bar(ui: &mut egui::Ui, crumbs: &[String], notice: &mut Option<Notice>) {
+fn status_bar(ui: &mut egui::Ui, crumbs: &[String], notice: &mut Option<Notice>, updater: &Updater, actions: &mut Vec<Action>) {
     let pal = palette(ui);
     let frame = egui::Frame::new().fill(pal.backdrop).inner_margin(Margin { left: 12, right: 12, top: 2, bottom: 5 });
     egui::Panel::bottom("status").frame(frame).show_separator_line(false).show(ui, |ui| {
@@ -99,8 +103,9 @@ fn status_bar(ui: &mut egui::Ui, crumbs: &[String], notice: &mut Option<Notice>)
                 let text = RichText::new(crumb).color(if i + 1 == crumbs.len() { pal.text } else { pal.weak });
                 ui.label(text);
             }
-            let Some(n) = notice.clone() else { return };
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                version_label(ui, updater, actions);
+                let Some(n) = notice.clone() else { return };
                 if ui.add(egui::Button::new(RichText::new("×").color(pal.weak)).frame(false)).on_hover_text("閉じる").clicked() {
                     *notice = None;
                 }
@@ -109,6 +114,18 @@ fn status_bar(ui: &mut egui::Ui, crumbs: &[String], notice: &mut Option<Notice>)
             });
         });
     });
+}
+
+/// "v0.1.0" at the right end of the status bar; clicking checks for updates.
+fn version_label(ui: &mut egui::Ui, updater: &Updater, actions: &mut Vec<Action>) {
+    if matches!(updater.status, Status::Checking { manual: true }) {
+        ui.spinner();
+        return;
+    }
+    let text = RichText::new(format!("v{}", Updater::version())).color(palette(ui).weak);
+    if ui.add(egui::Button::new(text).frame(false)).on_hover_text("アップデートを確認").clicked() {
+        actions.push(Action::CheckForUpdates { manual: true });
+    }
 }
 
 /// Where the user is: from the active tab, else the tree selection.

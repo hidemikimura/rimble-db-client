@@ -1,0 +1,49 @@
+---
+title: Rimble DB Client
+description: MySQL / MariaDB / PostgreSQL のための、高速・軽量な macOS ネイティブ DB クライアント。
+template: splash
+hero:
+  title: Rimble DB Client
+  tagline: 高速・軽量なネイティブ DB クライアント for macOS。MySQL / MariaDB / PostgreSQL のテーブル閲覧・編集、クエリ、テーブル設計、ダンプまで。
+  actions:
+    - text: ダウンロード（macOS・Apple シリコン）
+      link: /download
+      icon: download
+      attrs:
+        rel: nofollow
+    - text: はじめに
+      link: /getting-started/
+      icon: right-arrow
+      variant: minimal
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+import { Image } from 'astro:assets';
+import table from '../../assets/screenshots/table.webp';
+
+<p class="requirements">macOS 26 以降・Apple シリコン（M シリーズ）専用。Developer ID 署名・Apple 公証済み。無料。</p>
+
+<Image src={table} alt="テーブルタブで注文テーブルを表示している画面" />
+
+## 特長
+
+<CardGrid>
+	<Card title="すぐ起動して軽い" icon="rocket">
+		Rust で書いたネイティブアプリ。起動して最初の画面まで約 0.1 秒、メモリも控えめです。
+	</Card>
+	<Card title="テーブルをそのまま編集" icon="pencil">
+		セルを直接書き換えて、コミットボタンで 1 つのトランザクションとして反映。ページ送り・WHERE・ORDER BY・並べ替えも。
+	</Card>
+	<Card title="クエリと出力" icon="seti:db">
+		シンタックスハイライト付きのエディタで実行し、結果を CSV / TSV / JSON / INSERT / UPDATE 文に出力。
+	</Card>
+	<Card title="テーブル設計" icon="setting">
+		列・主キー・ユニーク・インデックス・外部キーを画面で編集。実行される SQL を確かめてから反映できます。
+	</Card>
+	<Card title="ダンプ" icon="document">
+		mysqldump / pg_dump が無くても、データベースを SQL ファイルに書き出せます。
+	</Card>
+	<Card title="自動更新" icon="approve-check">
+		新しいバージョンが出ると画面上部でお知らせ。署名を確かめてから入れ替えます。
+	</Card>
+</CardGrid>

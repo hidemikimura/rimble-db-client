@@ -60,4 +60,12 @@ pub enum Action {
     TestConnection { config: ConnectionConfig, password: String },
     /// Lists the databases of the connection being edited, to pick which the tree shows.
     FetchDatabaseList { config: ConnectionConfig, password: String },
+
+    // Updates
+    CheckForUpdates { manual: bool },
+    /// Downloads and installs the available update, then restarts. Asks first when
+    /// tabs have unsaved edits, unless `confirmed`.
+    InstallUpdate { confirmed: bool },
+    DismissUpdate,
+    OpenUrl(String),
 }
