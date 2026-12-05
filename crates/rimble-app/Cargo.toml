@@ -1,0 +1,24 @@
+[package]
+name = "rimble-db-client"
+version = "0.1.0"
+edition = "2024"
+description = "Rimble DB Client: a fast, light GUI client for MySQL, MariaDB and PostgreSQL"
+
+[[bin]]
+name = "rimble-db-client"
+path = "src/main.rs"
+
+[dependencies]
+rimble-core = { path = "../rimble-core" }
+eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts", "system_fonts", "clipboard", "persistence"] }
+egui_extras = { version = "0.38.0", default-features = false }
+futures-util = "0.3"
+rfd = "0.18.0"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "time"] }
+uuid = { version = "1.29.3", features = ["v4"] }
+png = { version = "0.18", optional = true }
+memmap2 = "0.9.12"
+
+[features]
+# Scripted UI driver with screenshots, for development only.
+dev-tools = ["dep:png"]

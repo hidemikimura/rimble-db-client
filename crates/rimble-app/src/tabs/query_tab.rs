@@ -1,0 +1,262 @@
+//! Query tab: SQL editor on top, results below.
+
+use std::ops::Range;
+use std::sync::Arc;
+
+use eframe::egui::{self, Align2, Key, Margin, Modifiers, RichText, Sense, TextStyle, vec2};
+use rimble_core::result::{QueryOutcome, QueryReport, ResultSet};
+use uuid::Uuid;
+
+use crate::actions::Action;
+use crate::backend::SessionKey;
+use crate::grid::{self, GridAction, GridState, GridView};
+use crate::icons::{self, Icon, ICON_SIZE};
+use crate::theme::palette;
+
+/// Most rows kept from one query; the rest are read and discarded.
+pub const QUERY_MAX_ROWS: usize = 10_000;
+const EDITOR_DEFAULT_HEIGHT: f32 = 240.0;
+/// Space around line numbers in the editor gutter.
+const GUTTER_PADDING: f32 = 18.0;
+
+pub struct QueryTab {
+    pub id: u64,
+    pub connection: Uuid,
+    pub database: Option<String>,
+    pub title: String,
+    pub sql: String,
+    pub result: Option<Arc<ResultSet>>,
+    order: Option<Vec<usize>>,
+    sort: Option<(usize, bool)>,
+    pub status: Option<Result<String, String>>,
+    pub running: bool,
+    grid: GridState,
+    /// Character range selected in the editor during the last frame.
+    selection: Option<Range<usize>>,
+}
+
+impl QueryTab {
+    pub fn new(id: u64, connection: Uuid, database: Option<String>, title: String) -> Self {
+        Self {
+            id,
+            connection,
+            database,
+            title,
+            sql: String::new(),
+            result: None,
+            order: None,
+            sort: None,
+            status: None,
+            running: false,
+            grid: GridState::default(),
+            selection: None,
+        }
+    }
+
+    /// Each query tab has its own session, so session state (SET, BEGIN) stays private to it.
+    pub fn session_key(&self) -> SessionKey {
+        SessionKey { connection: self.connection, database: self.database.clone(), owner: Some(self.id) }
+    }
+
+    pub fn apply_result(&mut self, result: Result<QueryReport, String>) {
+        self.running = false;
+        match result {
+            Ok(report) => {
+                let ms = report.elapsed.as_millis();
+                match report.outcome {
+                    QueryOutcome::Rows(rs) => {
+                        let note = if rs.truncated { format!("（先頭{QUERY_MAX_ROWS}行のみ表示）") } else { String::new() };
+                        self.status = Some(Ok(format!("{}行{note}  ({ms} ms)", rs.rows.len())));
+                        self.result = Some(Arc::new(rs));
+                    }
+                    QueryOutcome::Affected(n) => {
+                        self.status = Some(Ok(format!("{n}行に影響しました  ({ms} ms)")));
+                        self.result = None;
+                    }
+                }
+                self.order = None;
+                self.sort = None;
+                self.grid.reset();
+            }
+            Err(e) => self.status = Some(Err(e)),
+        }
+    }
+
+    pub fn ui(&mut self, ui: &mut egui::Ui, project: Uuid, databases: &[String]) -> Vec<Action> {
+        let mut actions = Vec::new();
+        let run_shortcut = ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter));
+        let mut run = run_shortcut;
+        let editor_frame = egui::Frame::new().inner_margin(Margin { left: 0, right: 0, top: 0, bottom: 6 });
+        egui::Panel::top(("query-editor", self.id))
+            .resizable(true)
+            .default_size(EDITOR_DEFAULT_HEIGHT)
+            .frame(editor_frame)
+            .show(ui, |ui| {
+                run |= self.toolbar(ui, project, databases, &mut actions);
+                self.editor(ui);
+            });
+        if run && !self.running {
+            let sql = selected_text(&self.sql, self.selection.clone()).trim().to_owned();
+            if !sql.is_empty() {
+                actions.push(Action::RunQuery { project, tab: self.id, sql });
+            }
+        }
+        self.results(ui, project, &mut actions);
+        actions
+    }
+
+    /// Returns true when Run was clicked.
+    fn toolbar(&mut self, ui: &mut egui::Ui, project: Uuid, databases: &[String], actions: &mut Vec<Action>) -> bool {
+        let pal = palette(ui);
+        let mut run = false;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let idle = !self.running;
+            run = icons::tinted_button(ui, Icon::Play, "実行（⌘↩、選択中ならその部分だけ）", idle, Some(pal.success)).clicked();
+            if icons::tinted_button(ui, Icon::Stop, "停止", self.running, Some(pal.error)).clicked() {
+                actions.push(Action::CancelQuery { project, tab: self.id });
+            }
+            if self.running {
+                ui.add_space(6.0);
+                ui.spinner();
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.database_picker(ui, project, databases, actions);
+            });
+        });
+        run
+    }
+
+    fn database_picker(&self, ui: &mut egui::Ui, project: Uuid, databases: &[String], actions: &mut Vec<Action>) {
+        let pal = palette(ui);
+        let current = self.database.clone().unwrap_or_else(|| "（既定のDB）".to_owned());
+        egui::ComboBox::from_id_salt(("query-db", self.id)).selected_text(current).show_ui(ui, |ui| {
+            for db in databases {
+                if ui.selectable_label(self.database.as_deref() == Some(db), db).clicked() && self.database.as_deref() != Some(db) {
+                    actions.push(Action::SetQueryDatabase { project, tab: self.id, database: Some(db.clone()) });
+                }
+            }
+            if databases.is_empty() {
+                ui.weak("左のツリーで接続を開くと選べます");
+            }
+        });
+        let (rect, _) = ui.allocate_exact_size(vec2(ICON_SIZE + 4.0, ICON_SIZE + 4.0), Sense::hover());
+        icons::paint(ui.painter(), rect, Icon::Database, pal.icon_db);
+    }
+
+    fn editor(&mut self, ui: &mut egui::Ui) {
+        let pal = palette(ui);
+        let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, _wrap_width: f32| {
+            // No wrapping, so every visual row is one source line for the gutter.
+            let job = crate::sql_highlight::highlight(ui, text.as_str(), f32::INFINITY);
+            ui.fonts_mut(|f| f.layout_job(job))
+        };
+        let font = TextStyle::Monospace.resolve(ui.style());
+        let digits = self.sql.lines().count().max(1).to_string().len().max(2);
+        let gutter = digits as f32 * font.size * 0.62 + GUTTER_PADDING;
+        egui::Frame::new().fill(ui.visuals().text_edit_bg_color()).corner_radius(6).show(ui, |ui| {
+            egui::ScrollArea::both().id_salt(("query-editor-scroll", self.id)).auto_shrink(false).show(ui, |ui| {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    let gutter_left = ui.cursor().left();
+                    ui.add_space(gutter);
+                    let output = egui::TextEdit::multiline(&mut self.sql)
+                        .code_editor()
+                        .frame(egui::Frame::NONE)
+                        .desired_width(f32::INFINITY)
+                        .desired_rows(10)
+                        .hint_text("SQLを入力して ⌘↩ で実行")
+                        .layouter(&mut layouter)
+                        .show(ui);
+                    paint_line_numbers(ui, &output, gutter_left, gutter, font, pal.weak);
+                    self.selection = output.cursor_range.filter(|r| !r.is_empty()).map(|r| {
+                        let range = r.as_sorted_char_range();
+                        range.start.0..range.end.0
+                    });
+                });
+            });
+        });
+    }
+
+    fn results(&mut self, ui: &mut egui::Ui, project: Uuid, actions: &mut Vec<Action>) {
+        let pal = palette(ui);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.label(RichText::new("結果").strong());
+            ui.add_space(8.0);
+            match &self.status {
+                Some(Ok(text)) => {
+                    ui.label(RichText::new(text).color(pal.weak));
+                }
+                Some(Err(e)) => {
+                    ui.add(egui::Label::new(RichText::new(e.as_str()).color(pal.error)).truncate()).on_hover_text(e.as_str());
+                }
+                None => {
+                    ui.label(RichText::new("⌘↩ で実行すると結果がここに表示されます").color(pal.weak));
+                }
+            }
+            if self.result.as_ref().is_some_and(|r| !r.columns.is_empty()) {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if icons::button(ui, Icon::Export, "出力…", true).clicked() {
+                        actions.push(Action::OpenExport { project, tab: self.id });
+                    }
+                });
+            }
+        });
+        ui.add_space(2.0);
+        let Some(data) = self.result.clone() else { return };
+        let view =
+            GridView { data: &data, order: self.order.as_deref(), edits: None, editable: false, sort: self.sort, key_columns: &[], first_row_number: 0 };
+        for action in grid::show(ui, ("query", self.id), &view, &mut self.grid) {
+            if let GridAction::SortBy(col) = action {
+                let (col, descending) = super::next_sort(self.sort, col);
+                self.order = Some(super::sorted_order(&data, col, descending));
+                self.sort = Some((col, descending));
+            }
+        }
+    }
+}
+
+/// Right-aligned line numbers left of the editor, one per source line.
+fn paint_line_numbers(
+    ui: &egui::Ui,
+    output: &egui::text_edit::TextEditOutput,
+    left: f32,
+    width: f32,
+    font: egui::FontId,
+    color: egui::Color32,
+) {
+    let painter = ui.painter();
+    let right = left + width - GUTTER_PADDING / 2.0;
+    let mut line = 1;
+    let mut starts_line = true;
+    for row in &output.galley.rows {
+        if starts_line {
+            let rect = row.rect().translate(output.galley_pos.to_vec2());
+            painter.text(egui::pos2(right, rect.center().y), Align2::RIGHT_CENTER, line.to_string(), font.clone(), color);
+            line += 1;
+        }
+        starts_line = row.ends_with_newline;
+    }
+}
+
+/// The selected part of `sql` (character range), or all of it.
+fn selected_text(sql: &str, selection: Option<Range<usize>>) -> &str {
+    let Some(range) = selection else { return sql };
+    let byte = |char_index: usize| sql.char_indices().nth(char_index).map_or(sql.len(), |(b, _)| b);
+    let (start, end) = (byte(range.start), byte(range.end));
+    if start < end { &sql[start..end] } else { sql }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selected_text_uses_char_ranges() {
+        assert_eq!(selected_text("SELECT 1; SELECT 2", None), "SELECT 1; SELECT 2");
+        assert_eq!(selected_text("SELECT 1; SELECT 2", Some(10..18)), "SELECT 2");
+        assert_eq!(selected_text("日本語 SELECT", Some(4..10)), "SELECT");
+        assert_eq!(selected_text("abc", Some(5..9)), "abc");
+    }
+}
