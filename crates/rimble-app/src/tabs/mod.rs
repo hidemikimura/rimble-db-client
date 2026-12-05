@@ -2,6 +2,7 @@
 
 mod design_fk;
 pub mod design_tab;
+mod query_completion;
 pub mod query_tab;
 pub mod table_tab;
 

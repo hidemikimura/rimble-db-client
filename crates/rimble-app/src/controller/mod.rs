@@ -42,6 +42,7 @@ pub fn apply(state: &mut State, backend: &Backend, action: Action) {
         | Action::RunQuery { .. }
         | Action::CancelQuery { .. }
         | Action::SetQueryDatabase { .. }
+        | Action::LoadCatalog { .. }
         | Action::OpenExport { .. } => tab::apply(state, backend, action),
 
         Action::OpenDesign { .. }

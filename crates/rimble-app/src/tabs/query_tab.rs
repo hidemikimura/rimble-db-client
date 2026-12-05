@@ -3,15 +3,22 @@
 use std::ops::Range;
 use std::sync::Arc;
 
+use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{self, Align2, Key, Margin, Modifiers, RichText, Sense, TextStyle, vec2};
+use rimble_core::completion::{self, Catalog};
 use rimble_core::result::{QueryOutcome, QueryReport, ResultSet};
+use rimble_core::sql::Dialect;
+use rimble_core::sql_format::format_sql;
 use uuid::Uuid;
 
 use crate::actions::Action;
 use crate::backend::SessionKey;
 use crate::grid::{self, GridAction, GridState, GridView};
 use crate::icons::{self, Icon, ICON_SIZE};
+use crate::state::Loadable;
 use crate::theme::palette;
+
+use super::query_completion::{self, Command, Popup};
 
 /// Most rows kept from one query; the rest are read and discarded.
 pub const QUERY_MAX_ROWS: usize = 10_000;
@@ -33,6 +40,9 @@ pub struct QueryTab {
     grid: GridState,
     /// Character range selected in the editor during the last frame.
     selection: Option<Range<usize>>,
+    /// Tables and columns offered by completion.
+    pub catalog: Loadable<Arc<Catalog>>,
+    popup: Option<Popup>,
 }
 
 impl QueryTab {
@@ -50,7 +60,13 @@ impl QueryTab {
             running: false,
             grid: GridState::default(),
             selection: None,
+            catalog: Loadable::Idle,
+            popup: None,
         }
+    }
+
+    fn editor_id(&self) -> egui::Id {
+        egui::Id::unique(("query-editor-text", self.id))
     }
 
     /// Each query tab has its own session, so session state (SET, BEGIN) stays private to it.
@@ -72,6 +88,8 @@ impl QueryTab {
                     QueryOutcome::Affected(n) => {
                         self.status = Some(Ok(format!("{n}行に影響しました  ({ms} ms)")));
                         self.result = None;
+                        // DDL may have changed tables: reload what completion offers.
+                        self.catalog = Loadable::Idle;
                     }
                 }
                 self.order = None;
@@ -82,18 +100,25 @@ impl QueryTab {
         }
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, project: Uuid, databases: &[String]) -> Vec<Action> {
+    pub fn ui(&mut self, ui: &mut egui::Ui, project: Uuid, dialect: Dialect, databases: &[String]) -> Vec<Action> {
         let mut actions = Vec::new();
+        if matches!(self.catalog, Loadable::Idle) {
+            self.catalog = Loadable::Loading;
+            actions.push(Action::LoadCatalog { project, tab: self.id });
+        }
         let run_shortcut = ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter));
         let mut run = run_shortcut;
+        if ui.input_mut(|i| i.consume_key(Modifiers::ALT | Modifiers::COMMAND, Key::L)) {
+            self.format(ui.ctx(), dialect);
+        }
         let editor_frame = egui::Frame::new().inner_margin(Margin { left: 0, right: 0, top: 0, bottom: 6 });
         egui::Panel::top(("query-editor", self.id))
             .resizable(true)
             .default_size(EDITOR_DEFAULT_HEIGHT)
             .frame(editor_frame)
             .show(ui, |ui| {
-                run |= self.toolbar(ui, project, databases, &mut actions);
-                self.editor(ui);
+                run |= self.toolbar(ui, project, dialect, databases, &mut actions);
+                self.editor(ui, dialect);
             });
         if run && !self.running {
             let sql = selected_text(&self.sql, self.selection.clone()).trim().to_owned();
@@ -106,7 +131,7 @@ impl QueryTab {
     }
 
     /// Returns true when Run was clicked.
-    fn toolbar(&mut self, ui: &mut egui::Ui, project: Uuid, databases: &[String], actions: &mut Vec<Action>) -> bool {
+    fn toolbar(&mut self, ui: &mut egui::Ui, project: Uuid, dialect: Dialect, databases: &[String], actions: &mut Vec<Action>) -> bool {
         let pal = palette(ui);
         let mut run = false;
         ui.horizontal(|ui| {
@@ -116,12 +141,19 @@ impl QueryTab {
             if icons::tinted_button(ui, Icon::Stop, "停止", self.running, Some(pal.error)).clicked() {
                 actions.push(Action::CancelQuery { project, tab: self.id });
             }
+            let can_format = !self.sql.trim().is_empty();
+            if icons::button(ui, Icon::Format, "SQL を整形（⌥⌘L、選択中ならその部分だけ）", can_format).clicked() {
+                self.format(ui.ctx(), dialect);
+            }
             if self.running {
                 ui.add_space(6.0);
                 ui.spinner();
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.database_picker(ui, project, databases, actions);
+                if let Loadable::Failed(e) = &self.catalog {
+                    ui.label(RichText::new("補完の読み込みに失敗").color(pal.weak)).on_hover_text(e.as_str());
+                }
             });
         });
         run
@@ -144,8 +176,19 @@ impl QueryTab {
         icons::paint(ui.painter(), rect, Icon::Database, pal.icon_db);
     }
 
-    fn editor(&mut self, ui: &mut egui::Ui) {
+    fn editor(&mut self, ui: &mut egui::Ui, dialect: Dialect) {
         let pal = palette(ui);
+        let id = self.editor_id();
+        let focused = ui.memory(|m| m.has_focus(id));
+        let explicit = focused && query_completion::explicit_trigger(ui);
+        if focused && let Some(popup) = self.popup.as_mut() {
+            match query_completion::handle_keys(ui, popup) {
+                Some(Command::Accept) => self.accept_completion(ui.ctx()),
+                Some(Command::Close) => self.popup = None,
+                None => {}
+            }
+        }
+        let len_before = self.sql.len();
         let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, _wrap_width: f32| {
             // No wrapping, so every visual row is one source line for the gutter.
             let job = crate::sql_highlight::highlight(ui, text.as_str(), f32::INFINITY);
@@ -161,6 +204,7 @@ impl QueryTab {
                     let gutter_left = ui.cursor().left();
                     ui.add_space(gutter);
                     let output = egui::TextEdit::multiline(&mut self.sql)
+                        .id(id)
                         .code_editor()
                         .frame(egui::Frame::NONE)
                         .desired_width(f32::INFINITY)
@@ -173,9 +217,91 @@ impl QueryTab {
                         let range = r.as_sorted_char_range();
                         range.start.0..range.end.0
                     });
+                    let cursor = output.cursor_range.filter(|r| r.is_empty()).map(|r| r.primary.index.0);
+                    let typed = output.response.changed() && self.sql.len() > len_before;
+                    self.update_popup(cursor, typed, explicit, output.response.changed(), dialect);
+                    self.show_popup(ui, &output, id);
                 });
             });
         });
+    }
+
+    /// Opens, refreshes or closes the completion list after an editor frame.
+    fn update_popup(&mut self, cursor: Option<usize>, typed: bool, explicit: bool, changed: bool, dialect: Dialect) {
+        let Some(cursor) = cursor else {
+            self.popup = None;
+            return;
+        };
+        let after_trigger_char = cursor > 0
+            && self.sql.chars().nth(cursor - 1).is_some_and(|c| c == '.' || c.is_alphanumeric() || c == '_');
+        if explicit || (changed && (self.popup.is_some() || (typed && after_trigger_char))) {
+            self.popup = self.complete(cursor, explicit, dialect);
+        } else if self.popup.as_ref().is_some_and(|p| p.cursor != cursor) {
+            self.popup = None;
+        }
+    }
+
+    fn complete(&self, cursor: usize, explicit: bool, dialect: Dialect) -> Option<Popup> {
+        let empty = Catalog::default();
+        let catalog = match &self.catalog {
+            Loadable::Ready(c) => c.as_ref(),
+            _ => &empty,
+        };
+        completion::complete(&self.sql, cursor, catalog, dialect, explicit).map(|c| Popup::new(c, cursor))
+    }
+
+    fn show_popup(&mut self, ui: &egui::Ui, output: &egui::text_edit::TextEditOutput, id: egui::Id) {
+        let Some(popup) = self.popup.as_mut() else { return };
+        let anchor = output.galley.pos_from_cursor(CCursor::new(popup.completion.replace.start));
+        let at = output.galley_pos + anchor.left_bottom().to_vec2() + vec2(-4.0, 2.0);
+        let (clicked, hovered) = query_completion::show(ui.ctx(), id.with("completion"), at, popup);
+        if let Some(index) = clicked {
+            popup.selected = index;
+            self.accept_completion(ui.ctx());
+            ui.memory_mut(|m| m.request_focus(id));
+        } else if !ui.memory(|m| m.has_focus(id)) && !hovered {
+            self.popup = None;
+        }
+    }
+
+    /// Replaces the typed word with the selected candidate.
+    pub fn accept_completion(&mut self, ctx: &egui::Context) {
+        let Some(popup) = self.popup.take() else { return };
+        let Some(candidate) = popup.candidate() else { return };
+        let range = popup.completion.replace.clone();
+        let (start, end) = (char_to_byte(&self.sql, range.start), char_to_byte(&self.sql, range.end));
+        self.sql.replace_range(start..end, &candidate.insert);
+        self.set_cursor(ctx, range.start + candidate.insert.chars().count());
+    }
+
+    /// Formats the selection, or the whole text when nothing is selected.
+    pub fn format(&mut self, ctx: &egui::Context, dialect: Dialect) {
+        let range = self.selection.clone().unwrap_or(0..self.sql.chars().count());
+        let (start, end) = (char_to_byte(&self.sql, range.start), char_to_byte(&self.sql, range.end));
+        let formatted = format_sql(dialect, &self.sql[start..end]);
+        if formatted.is_empty() || formatted == self.sql[start..end] {
+            return;
+        }
+        self.sql.replace_range(start..end, &formatted);
+        self.popup = None;
+        self.selection = None;
+        self.set_cursor(ctx, range.start + formatted.chars().count());
+    }
+
+    fn set_cursor(&self, ctx: &egui::Context, char_index: usize) {
+        let id = self.editor_id();
+        let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+        state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(char_index))));
+        state.store(ctx, id);
+    }
+
+    /// For the development script driver: completes at the end of the text.
+    #[cfg(feature = "dev-tools")]
+    pub fn complete_at_end(&mut self, ctx: &egui::Context, dialect: Dialect) {
+        let cursor = self.sql.chars().count();
+        self.set_cursor(ctx, cursor);
+        ctx.memory_mut(|m| m.request_focus(self.editor_id()));
+        self.popup = self.complete(cursor, true, dialect);
     }
 
     fn results(&mut self, ui: &mut egui::Ui, project: Uuid, actions: &mut Vec<Action>) {
@@ -240,11 +366,15 @@ fn paint_line_numbers(
     }
 }
 
+/// Byte offset of character `char_index` (the end when past it).
+fn char_to_byte(text: &str, char_index: usize) -> usize {
+    text.char_indices().nth(char_index).map_or(text.len(), |(b, _)| b)
+}
+
 /// The selected part of `sql` (character range), or all of it.
 fn selected_text(sql: &str, selection: Option<Range<usize>>) -> &str {
     let Some(range) = selection else { return sql };
-    let byte = |char_index: usize| sql.char_indices().nth(char_index).map_or(sql.len(), |(b, _)| b);
-    let (start, end) = (byte(range.start), byte(range.end));
+    let (start, end) = (char_to_byte(sql, range.start), char_to_byte(sql, range.end));
     if start < end { &sql[start..end] } else { sql }
 }
 

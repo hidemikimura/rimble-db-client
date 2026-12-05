@@ -183,7 +183,7 @@ fn tabs_area(ui: &mut egui::Ui, project: &Project, view: &mut ProjectView, actio
     let Some(tab) = view.tab_mut(active) else { return };
     let tab_actions = match tab {
         Tab::Table(t) => t.ui(ui, pid, dialect),
-        Tab::Query(q) => q.ui(ui, pid, &databases),
+        Tab::Query(q) => q.ui(ui, pid, dialect, &databases),
         Tab::Design(d) => d.ui(ui, pid, dialect, &tables),
     };
     actions.extend(tab_actions);

@@ -43,6 +43,8 @@ pub enum Action {
     RunQuery { project: Uuid, tab: u64, sql: String },
     CancelQuery { project: Uuid, tab: u64 },
     SetQueryDatabase { project: Uuid, tab: u64, database: Option<String> },
+    /// Loads the tables and columns the query tab's completion offers.
+    LoadCatalog { project: Uuid, tab: u64 },
 
     OpenExport { project: Uuid, tab: u64 },
 

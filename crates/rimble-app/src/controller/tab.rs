@@ -7,7 +7,7 @@ use uuid::Uuid;
 use crate::actions::Action;
 use crate::backend::{Backend, op};
 use crate::dialogs::{Dialog, ExportDialog};
-use crate::state::{State, shared_session};
+use crate::state::{Loadable, State, shared_session};
 use crate::tabs::query_tab::QUERY_MAX_ROWS;
 use crate::tabs::{QueryTab, Tab, TableTab};
 
@@ -31,8 +31,10 @@ pub fn apply(state: &mut State, backend: &Backend, action: Action) {
             if let Some(Tab::Query(q)) = state.tab_mut(project, tab) {
                 backend.close_session(&q.session_key());
                 q.database = database;
+                q.catalog = Loadable::Idle;
             }
         }
+        Action::LoadCatalog { project, tab } => load_catalog(state, backend, project, tab),
         Action::OpenExport { project, tab } => open_export(state, project, tab),
         _ => {}
     }
@@ -178,6 +180,26 @@ fn run_query(state: &mut State, backend: &Backend, project: Uuid, tab: u64, sql:
     backend.run(&config, q.session_key(), run, move |s, _, result| {
         if let Some(Tab::Query(q)) = s.tab_mut(project, tab) {
             q.apply_result(result);
+        }
+    });
+}
+
+/// Reads tables and columns on the database's shared session, so a long query
+/// running in the tab does not hold completion back.
+fn load_catalog(state: &mut State, backend: &Backend, project: Uuid, tab: u64) {
+    let Some(connection) = state.tab_mut(project, tab).map(|t| t.connection()) else { return };
+    let Some(config) = state.connection(project, connection).cloned() else { return };
+    let Some(Tab::Query(q)) = state.tab_mut(project, tab) else { return };
+    q.catalog = Loadable::Loading;
+    let database = q.database.clone().or_else(|| Some(config.database.clone()).filter(|d| !d.is_empty()));
+    let key = shared_session(&config, database.as_deref());
+    let load = op(move |c| async move { c.catalog(database.as_deref()).await }.boxed());
+    backend.run(&config, key, load, move |s, _, result| {
+        if let Some(Tab::Query(q)) = s.tab_mut(project, tab) {
+            q.catalog = match result {
+                Ok(catalog) => Loadable::Ready(std::sync::Arc::new(catalog)),
+                Err(e) => Loadable::Failed(e),
+            };
         }
     });
 }

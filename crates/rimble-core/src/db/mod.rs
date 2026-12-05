@@ -122,6 +122,31 @@ impl DbConn {
             .collect())
     }
 
+    /// Tables and their columns, for completion. MySQL reads `database` (or the
+    /// session's current one when `None`); PostgreSQL reads every user schema of
+    /// the database this session is connected to.
+    pub async fn catalog(&mut self, database: Option<&str>) -> DbResult<crate::completion::Catalog> {
+        let dialect = self.dialect();
+        let sql = match dialect {
+            Dialect::MySql => {
+                let schema = database.map_or("DATABASE()".to_owned(), |d| literal(dialect, &Some(d.to_owned()), false));
+                format!(
+                    "SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS \
+                     WHERE TABLE_SCHEMA = {schema} ORDER BY TABLE_NAME, ORDINAL_POSITION"
+                )
+            }
+            Dialect::Postgres => "SELECT table_schema, table_name, column_name FROM information_schema.columns \
+                 WHERE table_schema NOT IN ('pg_catalog', 'information_schema') AND table_schema NOT LIKE 'pg_toast%' \
+                 ORDER BY table_schema = 'public' DESC, table_schema, table_name, ordinal_position"
+                .to_owned(),
+        };
+        let rows = self.rows(&sql).await?;
+        Ok(crate::completion::Catalog::from_rows(rows.into_iter().filter_map(|r| match r.as_slice() {
+            [schema, Some(table), Some(column), ..] => Some((schema.clone(), table.clone(), column.clone())),
+            _ => None,
+        })))
+    }
+
     pub async fn table_schema(&mut self, table: &TableRef) -> DbResult<TableSchema> {
         let dialect = self.dialect();
         let schema = literal(dialect, &table.schema, false);

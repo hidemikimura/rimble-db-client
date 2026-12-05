@@ -46,6 +46,11 @@ async fn exercise(kind: DbKind, port: u16) {
     assert!(conn.list_databases().await.unwrap().iter().any(|d| d == db));
     assert!(conn.list_tables(db).await.unwrap().contains(&table));
 
+    let catalog = conn.catalog(Some(db)).await.unwrap();
+    let it = catalog.tables.iter().find(|t| t.name == "rimble_it").expect("catalog lists the table");
+    assert_eq!(it.columns, ["id", "name", "price", "note"]);
+    assert_eq!(it.schema.as_deref(), table.schema.as_deref());
+
     let schema = conn.table_schema(&table).await.unwrap();
     assert_eq!(schema.primary_key, vec!["id".to_string()]);
     assert_eq!(schema.columns.len(), 4);

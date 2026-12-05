@@ -48,6 +48,7 @@ cargo run -p rimble-db-client --features dev-tools
 | `where:<clause>` / `limit:<n>` / `nextpage` / `count` | テーブルタブの WHERE・1 ページの行数・次ページ・件数 |
 | `edit:<row>:<col>:<value>` / `newrow` / `editnew:<row>:<col>:<value>` / `commit` / `confirm` | セル編集・行追加・コミット・確認ダイアログの実行 |
 | `query:<db>:<sql>` | クエリタブを開いて実行 |
+| `sql:<text>` / `complete` / `accept` / `format` | クエリタブの SQL を置き換え・末尾で補完・候補を入力・整形 |
 | `export` | 出力ダイアログ |
 | `dumpdialog:<db>` / `dump:<db>:<path>` | ダンプ |
 | `design:<db>:<schema>:<table>` / `newtable:<db>` / `designname:<name>` / `designcol:<name>:<type>` / `designindex:<name>:<column>` / `designfk:<name>:<column>:<table>.<column>` / `designapply` / `droptable:<db>:<schema>:<table>` | テーブル設計 |

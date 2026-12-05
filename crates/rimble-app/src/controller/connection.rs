@@ -34,7 +34,16 @@ pub fn apply(state: &mut State, backend: &Backend, action: Action) {
         Action::DeleteConnection { project, connection } => delete_connection(state, backend, project, connection),
         Action::Refresh { project, connection } => {
             backend.close_shared_sessions(connection);
-            state.view_mut(project).tree.databases.remove(&connection);
+            let view = state.view_mut(project);
+            view.tree.databases.remove(&connection);
+            // Tables may have changed: completion reloads its catalog.
+            for tab in &mut view.tabs {
+                if let crate::tabs::Tab::Query(q) = tab
+                    && q.connection == connection
+                {
+                    q.catalog = crate::state::Loadable::Idle;
+                }
+            }
         }
         Action::TestConnection { config, password } => {
             backend.test_connection(config, password, |s, result| {
