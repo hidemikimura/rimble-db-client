@@ -73,7 +73,10 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title(APP_NAME)
             .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([720.0, 480.0]),
+            .with_min_inner_size([720.0, 480.0])
+            // An empty icon keeps the app bundle's icon in the Dock; without it
+            // eframe replaces it with its default egui logo while running.
+            .with_icon(std::sync::Arc::new(egui::IconData::default())),
         ..Default::default()
     };
     eframe::run_native(APP_NAME, options, Box::new(|cc| Ok(Box::new(RimbleApp::new(cc)?))))
