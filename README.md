@@ -57,6 +57,9 @@ brew install rustup && rustup default stable   # 初回のみ
 scripts/bundle.sh                               # dist/Rimble DB Client.app を作成
 ```
 
+アプリアイコンは `scripts/make-icon.swift` で描いています。変えたら `scripts/make-icon.sh` で
+`packaging/AppIcon.icns` とサイト用の画像を作り直してください。
+
 開発中の起動は `cargo run -p rimble-db-client` です（.app ではないので自動更新の確認はしません）。
 
 ## リリース

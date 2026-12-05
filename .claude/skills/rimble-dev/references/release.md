@@ -46,6 +46,7 @@ npm run deploy         # ビルドして wrangler deploy
 ```
 
 - ページは `site/src/content/docs/`。機能を足したら対応するガイド（`guides/*.md`）も直す。
+- アプリアイコンは `scripts/make-icon.swift`（CoreGraphics で描画）が元。`scripts/make-icon.sh` で `packaging/AppIcon.icns`・`site/src/assets/app-icon.png`・`site/public/apple-touch-icon.png` を作り直す。`site/public/favicon.svg` は同じ絵柄を手で SVG にしたものなので、絵柄を変えたら合わせて直す。
 - 画面写真は `site/src/assets/screenshots/*.webp`。dev-tools ドライバで撮って変換する（`demo_store` などデモ用 DB を使い、実データを写さない）。
 - ドメイン `rimble-db-client.io` があるのは、決まった 1 つの Cloudflare アカウントだけ。公開の前に `npx wrangler whoami` で確かめる。
   違うアカウントなら（「Can't infer zone from route」が出るのはこのとき）公開せず、利用者に `npx wrangler login` でのログインし直しを頼む。

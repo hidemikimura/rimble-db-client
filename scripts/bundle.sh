@@ -13,6 +13,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp target/aarch64-apple-darwin/release/rimble-db-client "$APP/Contents/MacOS/"
 cp packaging/Info.plist "$APP/Contents/"
+cp packaging/AppIcon.icns "$APP/Contents/Resources/"
 if [ -n "${RIMBLE_SIGN_IDENTITY:-}" ]; then
   codesign --force --options runtime --timestamp --sign "$RIMBLE_SIGN_IDENTITY" "$APP"
   codesign --verify --strict --verbose=1 "$APP"

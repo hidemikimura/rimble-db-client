@@ -8,6 +8,8 @@
 	<string>Rimble DB Client</string>
 	<key>CFBundleExecutable</key>
 	<string>rimble-db-client</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>app.rimble.dbclient</string>
 	<key>CFBundleName</key>

@@ -9,8 +9,9 @@ export default defineConfig({
 		starlight({
 			title: 'Rimble DB Client',
 			description: 'MySQL / MariaDB / PostgreSQL のための、高速・軽量な macOS ネイティブ DB クライアント',
-			logo: { src: './src/assets/logo.svg' },
+			logo: { src: './src/assets/app-icon.png' },
 			favicon: '/favicon.svg',
+			head: [{ tag: 'link', attrs: { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' } }],
 			defaultLocale: 'root',
 			locales: { root: { label: '日本語', lang: 'ja' } },
 			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/hidemikimura/rimble-db-client' }],
