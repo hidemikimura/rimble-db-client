@@ -1,6 +1,7 @@
 //! Tab actions: opening, closing, loading tables, committing and running queries.
 
 use futures_util::FutureExt;
+use rimble_core::history::HistoryEntry;
 use rimble_core::sql::{RowChange, TableRef, build_count, build_select};
 use uuid::Uuid;
 
@@ -176,8 +177,17 @@ fn run_query(state: &mut State, backend: &Backend, project: Uuid, tab: u64, sql:
     let Some(Tab::Query(q)) = state.tab_mut(project, tab) else { return };
     q.running = true;
     q.status = None;
-    let run = op(move |c| async move { c.query(&sql, QUERY_MAX_ROWS).await }.boxed());
+    let database = q.database.clone();
+    let started = std::time::Instant::now();
+    let query_sql = sql.clone();
+    let run = op(move |c| async move { c.query(&query_sql, QUERY_MAX_ROWS).await }.boxed());
     backend.run(&config, q.session_key(), run, move |s, _, result| {
+        let (elapsed, error) = match &result {
+            Ok(report) => (report.elapsed, None),
+            Err(e) => (started.elapsed(), Some(e.clone())),
+        };
+        let elapsed_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
+        s.record_history(HistoryEntry::new(sql, connection, database, elapsed_ms, error));
         if let Some(Tab::Query(q)) = s.tab_mut(project, tab) {
             q.apply_result(result);
         }

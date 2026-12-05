@@ -49,9 +49,14 @@ pub fn back_up_unreadable(path: &Path) -> Result<PathBuf, String> {
 
 /// Saves atomically: writes a temporary file, then renames it over the old one.
 pub fn save(path: &Path, workspace: &Workspace) -> Result<(), String> {
+    write_json(path, workspace)
+}
+
+/// Writes `value` as JSON atomically (temporary file, then rename), creating the folder.
+pub(crate) fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
     let dir = path.parent().ok_or_else(|| format!("保存先が不正です: {}", path.display()))?;
     fs::create_dir_all(dir).map_err(|e| format!("{} を作成できません: {e}", dir.display()))?;
-    let json = serde_json::to_string_pretty(workspace).map_err(|e| format!("保存データを作れません: {e}"))?;
+    let json = serde_json::to_string_pretty(value).map_err(|e| format!("保存データを作れません: {e}"))?;
     let tmp = path.with_extension("json.tmp");
     fs::write(&tmp, json).map_err(|e| format!("{} に書き込めません: {e}", tmp.display()))?;
     fs::rename(&tmp, path).map_err(|e| format!("{} に保存できません: {e}", path.display()))

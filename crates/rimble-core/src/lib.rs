@@ -5,6 +5,7 @@ pub mod db;
 pub mod ddl;
 pub mod dump;
 pub mod edit;
+pub mod history;
 pub mod export;
 pub mod model;
 pub mod result;

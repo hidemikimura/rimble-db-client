@@ -2,7 +2,7 @@
 //! `RIMBLE_SCRIPT` and saves screenshots, so the UI can be checked without a person.
 //!
 //! Steps are separated by `|`:
-//! `conn:mysql:33306` · `open:<db>:<schema>:<table>` · `where:<clause>` · `checkupdate` · `installupdate` · `visibledbs:<a,b_*>` · `editconn` · `fetchdbs` · `limit:<rows per page>` · `nextpage` · `count` · `query:<db>:<sql>` · `sql:<text>` · `complete` · `accept` · `format` ·
+//! `conn:mysql:33306` · `open:<db>:<schema>:<table>` · `where:<clause>` · `checkupdate` · `installupdate` · `visibledbs:<a,b_*>` · `editconn` · `fetchdbs` · `limit:<rows per page>` · `nextpage` · `count` · `query:<db>:<sql>` · `sql:<text>` · `complete` · `accept` · `format` · `history` · `historypick:<index>` ·
 //! `edit:<row>:<col>:<value>` · `newrow` · `commit` · `export` · `dumpdialog:<db>` · `dump:<db>:<sql path>` ·
 //! `design:<db>:<schema>:<table>` · `newtable:<db>` · `designname:<name>` · `designcol:<name>:<type>` ·
 //! `designindex:<name>:<column>` · `designfk:<name>:<column>:<table>.<column>` · `designapply` · `droptable:<db>:<schema>:<table>` · `confirm` · `shot:<png path>` · `quit`
@@ -266,6 +266,19 @@ fn run_step(step: &str, ctx: &egui::Context, state: &mut State, backend: &Backen
         ["sql", text @ ..] => {
             if let Some(Tab::Query(q)) = active_tab.and_then(|id| state.tab_mut(project, id)) {
                 q.sql = text.join(":");
+            }
+            Vec::new()
+        }
+        ["history"] => {
+            if let Some(Tab::Query(q)) = active_tab.and_then(|id| state.tab_mut(project, id)) {
+                q.history_open = true;
+            }
+            Vec::new()
+        }
+        ["historypick", index] => {
+            let sql = index.parse::<usize>().ok().and_then(|i| state.history.entries.get(i)).map(|e| e.sql.clone());
+            if let (Some(sql), Some(Tab::Query(q))) = (sql, active_tab.and_then(|id| state.tab_mut(project, id))) {
+                q.paste(ctx, &sql, false);
             }
             Vec::new()
         }

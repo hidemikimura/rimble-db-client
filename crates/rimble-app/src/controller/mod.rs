@@ -53,6 +53,22 @@ pub fn apply(state: &mut State, backend: &Backend, action: Action) {
 
         Action::OpenDump { .. } | Action::StartDump { .. } | Action::CancelDump => dump::apply(state, backend, action),
 
+        Action::DeleteHistoryEntry(id) => {
+            let updated = state.history.without(id);
+            state.replace_history(updated);
+        }
+        Action::ConfirmClearHistory => {
+            state.dialog = Some(crate::dialogs::Dialog::Confirm {
+                message: format!("実行履歴（{} 件）をすべて消去しますか？元に戻せません。", state.history.entries.len()),
+                confirm_label: "消去".to_owned(),
+                action: Action::ClearHistory,
+            });
+        }
+        Action::ClearHistory => {
+            let updated = state.history.cleared();
+            state.replace_history(updated);
+        }
+
         Action::CheckForUpdates { .. } | Action::InstallUpdate { .. } | Action::DismissUpdate | Action::OpenUrl(_) => {
             update::apply(state, backend, action)
         }

@@ -14,6 +14,7 @@ Rust + egui で作られており、Apple Silicon の macOS 26 以降を対象�
     行の追加・削除、NULL 設定、WHERE / ORDER BY の手書き、列ヘッダクリックで並べ替え、ページ送り（1ページの行数を指定、総件数は「件数」で COUNT）。
   - **クエリ**: 上がエディタ（SQL ハイライト）、下が結果。⌘↩ で実行（選択中なら選択部分だけ）、■ で実行中のクエリを停止。
     列ヘッダクリックで結果を並べ替え。⌥⌘L で SQL を整形、入力中にキーワード・テーブル・列（別名の `o.` にも対応）を補完。
+    実行した SQL は履歴に残り、時計のボタンで一覧（検索・接続での絞り込み）からエディタに貼り付けられます。
 - **コピー**: セル選択して ⌘C、右クリックで値・行（TSV）・列名付き行・全行をコピー。
 - **出力**: CSV / TSV / JSON / SQL INSERT 文 / SQL UPDATE 文 を、ファイルまたはクリップボードへ。
 - **ダンプ**: ツリーのデータベースを右クリック →「ダンプを出力…」で、構造（CREATE 文）とデータ（INSERT 文）を
@@ -92,6 +93,7 @@ crates/
     dump/          データベースのダンプ（MySQL は SHOW CREATE、PostgreSQL はシステムカタログから DDL を組み立て）
     db/            MySQL・MariaDB（mysql_async）、PostgreSQL（tokio-postgres）。値はテキストプロトコルで文字列のまま扱う
     storage.rs     ~/Library/Application Support/Rimble DB Client/projects.json
+    history.rs     実行履歴（同じフォルダの history.json、最大 1,000 件）
     update.rs      更新情報（latest.json）の検証、バージョン比較、チェックサム
     secrets.rs     キーチェーン
   rimble-app/    egui の GUI
@@ -149,7 +151,7 @@ scripts/test-dbs.sh down
 
 - SSH トンネル、クライアント証明書、証明書検証
 - テーブル設計での CHECK 制約の編集、列の並べ替え（MySQL の AFTER）、パーティション
-- クエリ履歴、複数結果セットのタブ表示（現在は最後の結果のみ表示）
+- 複数結果セットのタブ表示（現在は最後の結果のみ表示）
 - UTF-8 でないバイナリ値は `0x..` の文字列として表示します。バイナリ列を主キーにしたテーブルの編集や、バイナリ値の INSERT/UPDATE 出力は正しく扱えません
 - 応答しなくなった接続（半開きの TCP）にはタイムアウトがありません。ツリーの「再読み込み」で張り直してください
 - ダンプが出力しないもの: ユーザー・権限、コメント、MySQL のイベント、PostgreSQL のドメイン型・複合型・ポリシー・

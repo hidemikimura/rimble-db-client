@@ -29,6 +29,7 @@ pub enum Icon {
     Next,
     Last,
     Format,
+    History,
 }
 
 /// Size of an icon inside a button or tree row.
@@ -147,6 +148,12 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             if icon == Icon::Last {
                 line(p(0.75, 0.22), p(0.75, 0.78));
             }
+        }
+        Icon::History => {
+            // A clock.
+            painter.circle_stroke(p(0.5, 0.5), r.width() * 0.4, s);
+            line(p(0.5, 0.5), p(0.5, 0.25));
+            line(p(0.5, 0.5), p(0.68, 0.6));
         }
         Icon::Format => {
             // Indented lines, like formatted code.

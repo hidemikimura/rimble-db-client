@@ -7,6 +7,7 @@ mod update_bar;
 pub use update_bar::update_bar;
 
 use eframe::egui::{self, Align2, Key, Margin, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, TextStyle, pos2, vec2};
+use rimble_core::history::QueryHistory;
 use rimble_core::model::Project;
 use uuid::Uuid;
 
@@ -76,7 +77,8 @@ pub fn project(ui: &mut egui::Ui, state: &mut State, project_id: Uuid, actions: 
     let crumbs = breadcrumb(&project, state.views.get(&project_id));
     status_bar(ui, &crumbs, &mut state.notice, &state.updater, actions);
 
-    let view = state.view_mut(project_id);
+    let State { views, history, .. } = state;
+    let view = views.entry(project_id).or_default();
     let island = theme::island(ui);
     egui::Panel::left(("tree", project_id))
         .resizable(true)
@@ -87,7 +89,7 @@ pub fn project(ui: &mut egui::Ui, state: &mut State, project_id: Uuid, actions: 
             tree::show(ui, &project, &mut view.tree, actions);
         });
     egui::CentralPanel::default().frame(island).show(ui, |ui| {
-        tabs_area(ui, &project, view, actions);
+        tabs_area(ui, &project, view, history, actions);
     });
 }
 
@@ -157,7 +159,7 @@ fn breadcrumb(project: &Project, view: Option<&ProjectView>) -> Vec<String> {
     crumbs
 }
 
-fn tabs_area(ui: &mut egui::Ui, project: &Project, view: &mut ProjectView, actions: &mut Vec<Action>) {
+fn tabs_area(ui: &mut egui::Ui, project: &Project, view: &mut ProjectView, history: &QueryHistory, actions: &mut Vec<Action>) {
     let pid = project.id;
     if view.tabs.is_empty() {
         empty_hint(ui);
@@ -183,7 +185,7 @@ fn tabs_area(ui: &mut egui::Ui, project: &Project, view: &mut ProjectView, actio
     let Some(tab) = view.tab_mut(active) else { return };
     let tab_actions = match tab {
         Tab::Table(t) => t.ui(ui, pid, dialect),
-        Tab::Query(q) => q.ui(ui, pid, dialect, &databases),
+        Tab::Query(q) => q.ui(ui, pid, dialect, &databases, history),
         Tab::Design(d) => d.ui(ui, pid, dialect, &tables),
     };
     actions.extend(tab_actions);

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{self, Align2, Key, Margin, Modifiers, RichText, Sense, TextStyle, vec2};
 use rimble_core::completion::{self, Catalog};
+use rimble_core::history::QueryHistory;
 use rimble_core::result::{QueryOutcome, QueryReport, ResultSet};
 use rimble_core::sql::Dialect;
 use rimble_core::sql_format::format_sql;
@@ -19,6 +20,7 @@ use crate::state::Loadable;
 use crate::theme::palette;
 
 use super::query_completion::{self, Command, Popup};
+use super::query_history::{self, ListState, Pick};
 
 /// Most rows kept from one query; the rest are read and discarded.
 pub const QUERY_MAX_ROWS: usize = 10_000;
@@ -43,6 +45,11 @@ pub struct QueryTab {
     /// Tables and columns offered by completion.
     pub catalog: Loadable<Arc<Catalog>>,
     popup: Option<Popup>,
+    /// Last cursor position in the editor (character index), kept while the
+    /// history list has the focus, so a pasted entry lands where the cursor was.
+    last_cursor: Option<usize>,
+    pub history_open: bool,
+    history_list: ListState,
 }
 
 impl QueryTab {
@@ -62,6 +69,9 @@ impl QueryTab {
             selection: None,
             catalog: Loadable::Idle,
             popup: None,
+            last_cursor: None,
+            history_open: false,
+            history_list: ListState::default(),
         }
     }
 
@@ -100,7 +110,7 @@ impl QueryTab {
         }
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, project: Uuid, dialect: Dialect, databases: &[String]) -> Vec<Action> {
+    pub fn ui(&mut self, ui: &mut egui::Ui, project: Uuid, dialect: Dialect, databases: &[String], history: &QueryHistory) -> Vec<Action> {
         let mut actions = Vec::new();
         if matches!(self.catalog, Loadable::Idle) {
             self.catalog = Loadable::Loading;
@@ -117,7 +127,7 @@ impl QueryTab {
             .default_size(EDITOR_DEFAULT_HEIGHT)
             .frame(editor_frame)
             .show(ui, |ui| {
-                run |= self.toolbar(ui, project, dialect, databases, &mut actions);
+                run |= self.toolbar(ui, project, dialect, databases, history, &mut actions);
                 self.editor(ui, dialect);
             });
         if run && !self.running {
@@ -131,7 +141,15 @@ impl QueryTab {
     }
 
     /// Returns true when Run was clicked.
-    fn toolbar(&mut self, ui: &mut egui::Ui, project: Uuid, dialect: Dialect, databases: &[String], actions: &mut Vec<Action>) -> bool {
+    fn toolbar(
+        &mut self,
+        ui: &mut egui::Ui,
+        project: Uuid,
+        dialect: Dialect,
+        databases: &[String],
+        history: &QueryHistory,
+        actions: &mut Vec<Action>,
+    ) -> bool {
         let pal = palette(ui);
         let mut run = false;
         ui.horizontal(|ui| {
@@ -145,6 +163,7 @@ impl QueryTab {
             if icons::button(ui, Icon::Format, "SQL を整形（⌥⌘L、選択中ならその部分だけ）", can_format).clicked() {
                 self.format(ui.ctx(), dialect);
             }
+            self.history_button(ui, history, actions);
             if self.running {
                 ui.add_space(6.0);
                 ui.spinner();
@@ -157,6 +176,61 @@ impl QueryTab {
             });
         });
         run
+    }
+
+    /// The 実行履歴 button and its list.
+    fn history_button(&mut self, ui: &mut egui::Ui, history: &QueryHistory, actions: &mut Vec<Action>) {
+        let button = icons::button(ui, Icon::History, "実行履歴（クリックでエディタに貼り付け）", true);
+        if button.clicked() {
+            self.history_open = !self.history_open;
+            self.history_list.opened();
+        }
+        let mut pick = None;
+        egui::Popup::from_response(&button)
+            .id(egui::Id::unique(("query-history", self.id)))
+            .open_bool(&mut self.history_open)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .width(query_history::POPUP_WIDTH)
+            .show(|ui| pick = query_history::list(ui, &mut self.history_list, history, self.connection));
+        match pick {
+            Some(Pick::Insert(sql)) => self.paste(ui.ctx(), &sql, false),
+            Some(Pick::Replace(sql)) => self.paste(ui.ctx(), &sql, true),
+            Some(Pick::Delete(id)) => actions.push(Action::DeleteHistoryEntry(id)),
+            Some(Pick::ClearAll) => {
+                self.history_open = false;
+                actions.push(Action::ConfirmClearHistory);
+            }
+            None => {}
+        }
+    }
+
+    /// Puts history SQL into the editor: over the selection or at the last
+    /// cursor position, or in place of everything. Closes the list.
+    pub fn paste(&mut self, ctx: &egui::Context, sql: &str, replace_all: bool) {
+        self.history_open = false;
+        self.popup = None;
+        let total = self.sql.chars().count();
+        let range = if replace_all {
+            0..total
+        } else {
+            self.selection.clone().unwrap_or_else(|| {
+                let at = self.last_cursor.unwrap_or(total).min(total);
+                at..at
+            })
+        };
+        // Pasting after existing text on the same line starts a new line.
+        let needs_newline = !replace_all
+            && range.start > 0
+            && range.start == total
+            && !self.sql.ends_with('\n');
+        let text = if needs_newline { format!("\n{sql}") } else { sql.to_owned() };
+        let (start, end) = (char_to_byte(&self.sql, range.start), char_to_byte(&self.sql, range.end));
+        self.sql.replace_range(start..end, &text);
+        self.selection = None;
+        let cursor = range.start + text.chars().count();
+        self.last_cursor = Some(cursor);
+        self.set_cursor(ctx, cursor);
+        ctx.memory_mut(|m| m.request_focus(self.editor_id()));
     }
 
     fn database_picker(&self, ui: &mut egui::Ui, project: Uuid, databases: &[String], actions: &mut Vec<Action>) {
@@ -217,6 +291,9 @@ impl QueryTab {
                         let range = r.as_sorted_char_range();
                         range.start.0..range.end.0
                     });
+                    if let Some(r) = output.cursor_range {
+                        self.last_cursor = Some(r.primary.index.0);
+                    }
                     let cursor = output.cursor_range.filter(|r| r.is_empty()).map(|r| r.primary.index.0);
                     let typed = output.response.changed() && self.sql.len() > len_before;
                     self.update_popup(cursor, typed, explicit, output.response.changed(), dialect);
@@ -381,6 +458,41 @@ fn selected_text(sql: &str, selection: Option<Range<usize>>) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tab_with(sql: &str) -> QueryTab {
+        let mut tab = QueryTab::new(1, Uuid::new_v4(), None, "q".into());
+        tab.sql = sql.to_owned();
+        tab
+    }
+
+    #[test]
+    fn paste_puts_history_at_the_cursor_or_over_everything() {
+        let ctx = egui::Context::default();
+        let mut tab = tab_with("");
+        tab.paste(&ctx, "select 1", false);
+        assert_eq!(tab.sql, "select 1");
+
+        // At the end of existing text: on a new line.
+        tab.paste(&ctx, "select 2", false);
+        assert_eq!(tab.sql, "select 1\nselect 2");
+
+        // At a remembered cursor position.
+        let mut tab = tab_with("ab");
+        tab.last_cursor = Some(1);
+        tab.paste(&ctx, "X", false);
+        assert_eq!(tab.sql, "aXb");
+
+        // Over the selection.
+        let mut tab = tab_with("select a from t");
+        tab.selection = Some(7..8);
+        tab.paste(&ctx, "b", false);
+        assert_eq!(tab.sql, "select b from t");
+
+        tab.history_open = true;
+        tab.paste(&ctx, "select 3", true);
+        assert_eq!(tab.sql, "select 3");
+        assert!(!tab.history_open);
+    }
 
     #[test]
     fn selected_text_uses_char_ranges() {

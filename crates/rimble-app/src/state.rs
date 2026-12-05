@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use rimble_core::history::{self, HistoryEntry, QueryHistory};
 use rimble_core::model::{ConnectionConfig, DbKind, Project};
 use rimble_core::sql::TableRef;
 use rimble_core::storage::{self, Workspace};
@@ -111,6 +112,9 @@ pub struct State {
     /// Message shown in the status bar (errors and confirmations).
     pub notice: Option<Notice>,
     pub updater: crate::update::Updater,
+    /// SQL run in query tabs, newest first.
+    pub history: QueryHistory,
+    history_path: Option<PathBuf>,
     next_tab_id: u64,
 }
 
@@ -136,6 +140,12 @@ impl State {
             workspace.projects.push(Project::new(FIRST_PROJECT_NAME));
         }
         let active_project = workspace.projects.first().map(|p| p.id);
+        let history_path = storage_path.as_deref().map(history::path_next_to);
+        let (history, notice) = match history_path.as_deref().map(history::load) {
+            Some(Err(e)) => (QueryHistory::default(), notice.or(Some(Notice { text: format!("履歴を読み込めません: {e}"), is_error: true }))),
+            Some(Ok(h)) => (h, notice),
+            None => (QueryHistory::default(), notice),
+        };
         Self {
             storage_path,
             workspace,
@@ -144,6 +154,8 @@ impl State {
             dialog: None,
             notice,
             updater: crate::update::Updater::default(),
+            history,
+            history_path,
             next_tab_id: 1,
         }
     }
@@ -153,6 +165,20 @@ impl State {
         if let Err(e) = storage::save(&path, &self.workspace) {
             self.error(e);
         }
+    }
+
+    /// Replaces the history and saves it.
+    pub fn replace_history(&mut self, updated: QueryHistory) {
+        self.history = updated;
+        let Some(path) = self.history_path.clone() else { return };
+        if let Err(e) = history::save(&path, &self.history) {
+            self.error(format!("履歴を保存できません: {e}"));
+        }
+    }
+
+    pub fn record_history(&mut self, entry: HistoryEntry) {
+        let updated = self.history.with_entry(entry);
+        self.replace_history(updated);
     }
 
     pub fn error(&mut self, text: impl Into<String>) {

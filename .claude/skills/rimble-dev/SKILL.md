@@ -13,7 +13,7 @@ macOS 26 以降・Apple シリコン専用のネイティブ DB クライアン�
 - **シェルの準備**: cargo は rustup 経由。コマンドの前に `export PATH="/opt/homebrew/opt/rustup/bin:$PATH"` を付ける。
 - **ターゲット**: `.cargo/config.toml` で `aarch64-apple-darwin` 固定。成果物は `target/aarch64-apple-darwin/{debug,release}/`（`target/debug` ではない）。
 - **利用者のデータに触らない**: アプリを起動して試すときは必ず `RIMBLE_DATA_FILE=<scratch>/projects.json` を付ける。
-  付けないと本物の `~/Library/Application Support/Rimble DB Client/projects.json` を読み書きする。
+  付けないと本物の `~/Library/Application Support/Rimble DB Client/projects.json` と実行履歴 `history.json`（同じフォルダ）を読み書きする。
 - **パスワードはキーチェーンだけ**。設定ファイル・ログ・`Debug` 出力に出さない（`Action` が `Debug` を実装していないのはこのため）。
 - **3 つの DB すべてで動かす**: MySQL・MariaDB・PostgreSQL で SQL やカタログの読み方が違う。片方だけ直して終わりにしない。
 - **データは作り直す**: 状態の更新は `with_xxx()` のように新しい値を返す形が基本（例: `edits.with_cell(...)`、`project.with_connection(...)`）。

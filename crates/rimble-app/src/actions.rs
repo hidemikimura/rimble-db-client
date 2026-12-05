@@ -45,6 +45,9 @@ pub enum Action {
     SetQueryDatabase { project: Uuid, tab: u64, database: Option<String> },
     /// Loads the tables and columns the query tab's completion offers.
     LoadCatalog { project: Uuid, tab: u64 },
+    DeleteHistoryEntry(Uuid),
+    ConfirmClearHistory,
+    ClearHistory,
 
     OpenExport { project: Uuid, tab: u64 },
 
