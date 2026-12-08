@@ -63,6 +63,12 @@ impl ResultSet {
             .collect();
         Self { columns, ..self.clone() }
     }
+
+    /// A copy holding only the rows at `indices`, in that order (unknown indices are skipped).
+    pub fn with_rows(&self, indices: &[usize]) -> Self {
+        let rows = indices.iter().filter_map(|&i| self.rows.get(i).cloned()).collect();
+        Self { columns: self.columns.clone(), rows, truncated: false }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +86,18 @@ pub struct QueryReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn with_rows_keeps_the_given_rows_in_order() {
+        let rs = ResultSet {
+            columns: Vec::new(),
+            rows: (0..4).map(|i| vec![Some(i.to_string())]).collect(),
+            truncated: true,
+        };
+        let picked = rs.with_rows(&[3, 1, 9]);
+        assert_eq!(picked.rows, [vec![Some("3".to_owned())], vec![Some("1".to_owned())]]);
+        assert!(!picked.truncated);
+    }
 
     #[test]
     fn numeric_type_detection() {

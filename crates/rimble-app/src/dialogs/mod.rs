@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 pub use connection::ConnectionDialog;
 pub use dump::{DumpDialog, DumpJob};
-pub use export::ExportDialog;
+pub use export::{ExportDialog, ExportRows};
 
 use crate::actions::Action;
 

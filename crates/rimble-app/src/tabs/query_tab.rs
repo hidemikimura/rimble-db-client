@@ -80,6 +80,12 @@ impl QueryTab {
     }
 
     /// Each query tab has its own session, so session state (SET, BEGIN) stays private to it.
+    /// Rows the export dialog writes: the rows picked in the `#` column (in the
+    /// shown order), or all when none.
+    pub fn export_rows(&self) -> Vec<usize> {
+        self.grid.selected_loaded_rows(self.order.as_deref())
+    }
+
     pub fn session_key(&self) -> SessionKey {
         SessionKey { connection: self.connection, database: self.database.clone(), owner: Some(self.id) }
     }
@@ -400,7 +406,8 @@ impl QueryTab {
             }
             if self.result.as_ref().is_some_and(|r| !r.columns.is_empty()) {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if icons::button(ui, Icon::Export, "出力…", true).clicked() {
+                    let tip = super::export_tip(self.export_rows().len());
+                    if icons::button(ui, Icon::Export, &tip, true).clicked() {
                         actions.push(Action::OpenExport { project, tab: self.id });
                     }
                 });

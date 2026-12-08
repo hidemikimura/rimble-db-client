@@ -9,8 +9,17 @@ use rimble_core::sql::{Dialect, TableRef};
 
 use super::Outcome;
 
+/// The rows given to the dialog.
+pub enum ExportRows {
+    /// Every loaded row.
+    All(Arc<ResultSet>),
+    /// Only the rows picked in the grid's `#` column.
+    Selected(Arc<ResultSet>),
+}
+
 pub struct ExportDialog {
     data: Arc<ResultSet>,
+    selected: bool,
     dialect: Dialect,
     format: ExportFormat,
     /// `table` or `schema.table`.
@@ -22,7 +31,11 @@ pub struct ExportDialog {
 }
 
 impl ExportDialog {
-    pub fn new(data: Arc<ResultSet>, dialect: Dialect, table: Option<&TableRef>, key_columns: &[String]) -> Self {
+    pub fn new(rows: ExportRows, dialect: Dialect, table: Option<&TableRef>, key_columns: &[String]) -> Self {
+        let (data, selected) = match rows {
+            ExportRows::All(d) => (d, false),
+            ExportRows::Selected(d) => (d, true),
+        };
         let table_name = match table {
             Some(t) => t.schema.as_ref().map_or_else(|| t.name.clone(), |s| format!("{s}.{}", t.name)),
             None => "table_name".to_owned(),
@@ -33,12 +46,13 @@ impl ExportDialog {
             key_columns.join(", ")
         };
         let file_stem = table.map_or_else(|| "query_result".to_owned(), |t| t.name.clone());
-        Self { data, dialect, format: ExportFormat::Csv, table_name, key_columns, file_stem, message: None }
+        Self { data, selected, dialect, format: ExportFormat::Csv, table_name, key_columns, file_stem, message: None }
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) -> Outcome {
         ui.heading("出力");
-        ui.weak(format!("読み込み済みの{}行を出力します。", self.data.rows.len()));
+        let scope = if self.selected { "選択した" } else { "読み込み済みの" };
+        ui.weak(format!("{scope}{}行を出力します。", self.data.rows.len()));
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
             for format in ExportFormat::ALL {

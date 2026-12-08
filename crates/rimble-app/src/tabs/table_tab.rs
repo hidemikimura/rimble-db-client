@@ -149,6 +149,11 @@ impl TableTab {
         actions
     }
 
+    /// Rows the export dialog writes: the rows picked in the `#` column, or all when none.
+    pub fn export_rows(&self) -> Vec<usize> {
+        self.grid.selected_loaded_rows(None)
+    }
+
     fn toolbar(&mut self, ui: &mut egui::Ui, project: Uuid, dialect: Dialect, reload: &Action, actions: &mut Vec<Action>) {
         let pal = palette(ui);
         ui.horizontal(|ui| {
@@ -196,7 +201,8 @@ impl TableTab {
                 ui.label(RichText::new(format!("{pending} 件の変更")).color(pal.accent));
             }
             icons::separator(ui);
-            if icons::button(ui, Icon::Export, "出力…", !self.data.columns.is_empty()).clicked() {
+            let tip = super::export_tip(self.export_rows().len());
+            if icons::button(ui, Icon::Export, &tip, !self.data.columns.is_empty()).clicked() {
                 actions.push(Action::OpenExport { project, tab: self.id });
             }
             ui.add_space(8.0);

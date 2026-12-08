@@ -82,6 +82,16 @@ impl GridState {
         if self.rows.is_empty() { self.selected.map(|(r, _)| r).into_iter().collect() } else { self.rows.rows().to_vec() }
     }
 
+    /// Loaded rows picked in the `#` column, in display order (`order` as in
+    /// `GridView::order`). Added rows are left out. Empty when no row is picked.
+    pub fn selected_loaded_rows(&self, order: Option<&[usize]>) -> Vec<usize> {
+        let position = |r: usize| order.and_then(|o| o.iter().position(|&i| i == r)).unwrap_or(r);
+        let mut rows: Vec<usize> =
+            self.rows.rows().iter().filter_map(|r| if let RowId::Existing(i) = r { Some(*i) } else { None }).collect();
+        rows.sort_by_key(|&r| position(r));
+        rows
+    }
+
     /// Forgets the row selection, e.g. after added rows were removed and their ids moved.
     pub fn clear_row_selection(&mut self) {
         self.rows = RowSelection::default();
@@ -539,6 +549,21 @@ fn row_number_width(ui: &egui::Ui, rows: usize) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_loaded_rows_follow_the_shown_order_and_skip_added_rows() {
+        let id = |r: RowId| match r {
+            RowId::Existing(i) => i,
+            RowId::New(i) => 100 + i,
+        };
+        let rows = [RowId::Existing(1), RowId::New(0), RowId::Existing(3)]
+            .into_iter()
+            .fold(RowSelection::default(), |s, r| s.clicked(r, ClickMode::Toggle, id, RowId::Existing));
+        let state = GridState { rows, ..Default::default() };
+        assert_eq!(state.selected_loaded_rows(None), [1, 3]);
+        assert_eq!(state.selected_loaded_rows(Some(&[3, 2, 1, 0])), [3, 1]);
+        assert!(GridState::default().selected_loaded_rows(None).is_empty());
+    }
 
     #[test]
     fn delete_actions_remove_added_rows_last_first() {

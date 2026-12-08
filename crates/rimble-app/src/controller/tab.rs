@@ -1,13 +1,16 @@
 //! Tab actions: opening, closing, loading tables, committing and running queries.
 
+use std::sync::Arc;
+
 use futures_util::FutureExt;
 use rimble_core::history::HistoryEntry;
+use rimble_core::result::ResultSet;
 use rimble_core::sql::{RowChange, TableRef, build_count, build_select};
 use uuid::Uuid;
 
 use crate::actions::Action;
 use crate::backend::{Backend, op};
-use crate::dialogs::{Dialog, ExportDialog};
+use crate::dialogs::{Dialog, ExportDialog, ExportRows};
 use crate::state::{Loadable, State, shared_session};
 use crate::tabs::query_tab::QUERY_MAX_ROWS;
 use crate::tabs::{QueryTab, Tab, TableTab};
@@ -214,13 +217,25 @@ fn load_catalog(state: &mut State, backend: &Backend, project: Uuid, tab: u64) {
     });
 }
 
+/// What to export: every loaded row when `picked` is empty, else only those rows.
+fn only_rows(data: &Arc<ResultSet>, picked: &[usize]) -> ExportRows {
+    if picked.is_empty() {
+        ExportRows::All(data.clone())
+    } else {
+        ExportRows::Selected(Arc::new(data.with_rows(picked)))
+    }
+}
+
 fn open_export(state: &mut State, project: Uuid, tab: u64) {
     let Some(connection) = state.tab_mut(project, tab).map(|t| t.connection()) else { return };
     let Some(dialect) = state.connection(project, connection).map(|c| c.kind.dialect()) else { return };
     let dialog = match state.tab_mut(project, tab) {
-        Some(Tab::Table(t)) => ExportDialog::new(t.data.clone(), dialect, Some(&t.table), t.primary_key()),
+        Some(Tab::Table(t)) => {
+            let data = only_rows(&t.data, &t.export_rows());
+            ExportDialog::new(data, dialect, Some(&t.table), t.primary_key())
+        }
         Some(Tab::Query(q)) => match &q.result {
-            Some(data) => ExportDialog::new(data.clone(), dialect, None, &[]),
+            Some(data) => ExportDialog::new(only_rows(data, &q.export_rows()), dialect, None, &[]),
             None => return,
         },
         Some(Tab::Design(_)) | None => return,

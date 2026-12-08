@@ -57,6 +57,11 @@ impl Tab {
     }
 }
 
+/// Hover text of the export button: says when only the picked rows are written.
+pub fn export_tip(selected_rows: usize) -> String {
+    if selected_rows == 0 { "出力…".to_owned() } else { format!("選択した {selected_rows} 行を出力…") }
+}
+
 /// Toggles ascending → descending for the same column, else starts ascending.
 pub fn next_sort(current: Option<(usize, bool)>, column: usize) -> (usize, bool) {
     match current {
