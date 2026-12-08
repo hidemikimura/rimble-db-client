@@ -286,6 +286,7 @@ impl QueryTab {
                     let output = egui::TextEdit::multiline(&mut self.sql)
                         .id(id)
                         .code_editor()
+                        .event_filter(editor_event_filter(self.popup.is_some()))
                         .frame(egui::Frame::NONE)
                         .desired_width(f32::INFINITY)
                         .desired_rows(10)
@@ -428,6 +429,13 @@ impl QueryTab {
 }
 
 /// Right-aligned line numbers left of the editor, one per source line.
+/// Keys the editor keeps instead of letting egui move focus. Esc normally
+/// leaves the editor; while the completion list is open it only closes the list
+/// (egui drops focus on Esc before any widget sees the key, so the filter must say so).
+fn editor_event_filter(completion_open: bool) -> egui::EventFilter {
+    egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: completion_open }
+}
+
 fn paint_line_numbers(
     ui: &egui::Ui,
     output: &egui::text_edit::TextEditOutput,
@@ -470,6 +478,44 @@ mod tests {
         let mut tab = QueryTab::new(1, Uuid::new_v4(), None, "q".into());
         tab.sql = sql.to_owned();
         tab
+    }
+
+    /// Runs one frame of the editor with `events` as this frame's input.
+    fn editor_frame(ctx: &egui::Context, tab: &mut QueryTab, events: Vec<egui::Event>) {
+        let input = egui::RawInput {
+            events,
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1200.0, 800.0))),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| tab.editor(ui, Dialect::MySql));
+        output.textures_delta.clear();
+    }
+
+    fn key(key: egui::Key) -> egui::Event {
+        egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }
+    }
+
+    #[test]
+    fn escape_closes_the_completion_list_and_keeps_typing_in_the_editor() {
+        let ctx = egui::Context::default();
+        let mut tab = tab_with("");
+        ctx.memory_mut(|m| m.request_focus(tab.editor_id()));
+        editor_frame(&ctx, &mut tab, Vec::new());
+        for c in "SEL".chars() {
+            editor_frame(&ctx, &mut tab, vec![egui::Event::Text(c.to_string())]);
+        }
+        assert!(tab.popup.is_some(), "typing a word opens the list");
+
+        editor_frame(&ctx, &mut tab, vec![key(egui::Key::Escape)]);
+        assert!(tab.popup.is_none(), "Esc closes the list");
+        assert!(ctx.memory(|m| m.has_focus(tab.editor_id())), "and the editor keeps focus");
+
+        editor_frame(&ctx, &mut tab, vec![egui::Event::Text("ECT 1".into())]);
+        assert_eq!(tab.sql, "SELECT 1");
+
+        // With no list open, Esc leaves the editor as before.
+        editor_frame(&ctx, &mut tab, vec![key(egui::Key::Escape)]);
+        assert!(!ctx.memory(|m| m.has_focus(tab.editor_id())));
     }
 
     #[test]
