@@ -2,7 +2,7 @@
 //! `RIMBLE_SCRIPT` and saves screenshots, so the UI can be checked without a person.
 //!
 //! Steps are separated by `|`:
-//! `conn:mysql:33306` · `open:<db>:<schema>:<table>` · `where:<clause>` · `checkupdate` · `installupdate` · `visibledbs:<a,b_*>` · `editconn` · `fetchdbs` · `limit:<rows per page>` · `nextpage` · `count` · `query:<db>:<sql>` · `sql:<text>` · `complete` · `accept` · `format` · `history` · `historypick:<index>` ·
+//! `conn:mysql:33306` · `open:<db>:<schema>:<table>` · `where:<clause>` · `checkupdate` · `installupdate` · `visibledbs:<a,b_*>` · `editconn` · `fetchdbs` · `limit:<rows per page>` · `nextpage` · `count` · `rowclick:<row>:<plain|shift|cmd>` · `query:<db>:<sql>` · `sql:<text>` · `complete` · `accept` · `format` · `history` · `historypick:<index>` ·
 //! `edit:<row>:<col>:<value>` · `newrow` · `commit` · `export` · `dumpdialog:<db>` · `dump:<db>:<sql path>` ·
 //! `design:<db>:<schema>:<table>` · `newtable:<db>` · `designname:<name>` · `designcol:<name>:<type>` ·
 //! `designindex:<name>:<column>` · `designfk:<name>:<column>:<table>.<column>` · `designapply` · `droptable:<db>:<schema>:<table>` · `confirm` · `shot:<png path>` · `quit`
@@ -206,6 +206,20 @@ fn run_step(step: &str, ctx: &egui::Context, state: &mut State, backend: &Backen
                 t.page += 1;
             }
             active_tab.map(|tab| Action::LoadTable { project, tab }).into_iter().collect()
+        }
+        ["rowclick", row, mode] => {
+            let mode = match *mode {
+                "shift" => crate::grid::ClickMode::Extend,
+                "cmd" => crate::grid::ClickMode::Toggle,
+                _ => crate::grid::ClickMode::Replace,
+            };
+            let row = row.parse().unwrap_or(0);
+            match active_tab.and_then(|id| state.tab_mut(project, id)) {
+                Some(Tab::Table(t)) => t.grid.click_row_in_load_order(row, mode),
+                Some(Tab::Query(q)) => q.grid.click_row_in_load_order(row, mode),
+                _ => {}
+            }
+            Vec::new()
         }
         ["count"] => active_tab.map(|tab| Action::CountRows { project, tab }).into_iter().collect(),
         ["visibledbs", patterns] => {

@@ -130,7 +130,7 @@ impl TableTab {
             self.total = None;
             actions.push(reload.clone());
         }
-        self.toolbar(ui, project, &reload, &mut actions);
+        self.toolbar(ui, project, dialect, &reload, &mut actions);
         self.filter_bar(ui, &reload, &mut actions);
         ui.add_space(4.0);
 
@@ -149,7 +149,7 @@ impl TableTab {
         actions
     }
 
-    fn toolbar(&mut self, ui: &mut egui::Ui, project: Uuid, reload: &Action, actions: &mut Vec<Action>) {
+    fn toolbar(&mut self, ui: &mut egui::Ui, project: Uuid, dialect: Dialect, reload: &Action, actions: &mut Vec<Action>) {
         let pal = palette(ui);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
@@ -174,12 +174,13 @@ impl TableTab {
                 self.edits = self.edits.with_new_row();
                 self.grid.select(RowId::New(self.edits.new_row_count() - 1), 0);
             }
-            let selected = self.grid.selected_row();
-            if icons::button(ui, Icon::Minus, "行を削除（⌘⌫）", idle && selected.is_some()).clicked()
-                && let Some(row) = selected
-            {
+            let chosen = self.grid.chosen_rows();
+            let tip = if chosen.len() > 1 { format!("{} 行を削除（⌘⌫）", chosen.len()) } else { "行を削除（⌘⌫）".to_owned() };
+            if icons::button(ui, Icon::Minus, &tip, idle && !chosen.is_empty()).clicked() {
                 self.grid.cancel_editing();
-                self.edits = self.edits.with_row_deleted(row);
+                for action in grid::delete_actions(&chosen) {
+                    self.apply_grid_action(action, dialect, reload, actions);
+                }
             }
             let pending = self.edits.pending_rows();
             if icons::button(ui, Icon::Undo, "変更を破棄", idle && pending > 0).clicked() {
@@ -298,7 +299,13 @@ impl TableTab {
                 }
             }
             GridAction::SetCell(row, col, value) => self.edits = self.edits.with_cell(&self.data, row, col, value),
-            GridAction::DeleteRow(row) => self.edits = self.edits.with_row_deleted(row),
+            GridAction::DeleteRow(row) => {
+                if matches!(row, RowId::New(_)) {
+                    // Later added rows move up, so selected ids would point at other rows.
+                    self.grid.clear_row_selection();
+                }
+                self.edits = self.edits.with_row_deleted(row);
+            }
             GridAction::RestoreRow(row) => self.edits = self.edits.with_row_restored(row),
         }
     }

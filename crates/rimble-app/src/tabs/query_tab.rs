@@ -39,7 +39,7 @@ pub struct QueryTab {
     sort: Option<(usize, bool)>,
     pub status: Option<Result<String, String>>,
     pub running: bool,
-    grid: GridState,
+    pub grid: GridState,
     /// Character range selected in the editor during the last frame.
     selection: Option<Range<usize>>,
     /// Tables and columns offered by completion.

@@ -46,6 +46,7 @@ cargo run -p rimble-db-client --features dev-tools
 | `conn:<mysql\|mariadb\|pg>:<port>` | 接続を追加 |
 | `open:<db>:<schema>:<table>` | テーブルタブを開く |
 | `where:<clause>` / `limit:<n>` / `nextpage` / `count` | テーブルタブの WHERE・1 ページの行数・次ページ・件数 |
+| `rowclick:<row>:<plain\|shift\|cmd>` | テーブル・クエリ結果の # 列のクリック（0 始まり、読み込み順）。shift は範囲、cmd は追加・解除 |
 | `edit:<row>:<col>:<value>` / `newrow` / `editnew:<row>:<col>:<value>` / `commit` / `confirm` | セル編集・行追加・コミット・確認ダイアログの実行 |
 | `query:<db>:<sql>` | クエリタブを開いて実行 |
 | `history` / `historypick:<index>` | 実行履歴の一覧を開く・n 番目（新しい順、0 始まり）を貼り付け |

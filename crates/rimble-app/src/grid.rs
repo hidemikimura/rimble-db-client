@@ -1,5 +1,10 @@
 //! Virtualized result grid shared by table and query tabs: selection, copying,
 //! header-click sorting and (for table tabs) inline editing.
+//!
+//! Clicking a cell selects that cell; clicking a row number in the `#` column
+//! selects whole rows (Shift+click for a range, ⌘ or Ctrl+click to add or remove).
+
+mod selection;
 
 use eframe::egui::{self, Align, Key, Layout, RichText, Sense, TextStyle, vec2};
 use egui_extras::{Column, TableBuilder};
@@ -7,6 +12,8 @@ use rimble_core::edit::{EditBuffer, RowId};
 use rimble_core::export::rows_as_tsv;
 use rimble_core::result::{Cell, ResultSet};
 
+pub use self::selection::ClickMode;
+use self::selection::RowSelection;
 use crate::icons::{self, Icon};
 use crate::theme::palette;
 
@@ -43,7 +50,10 @@ impl Editing {
 /// Per-grid UI state kept by the owning tab.
 #[derive(Debug, Default)]
 pub struct GridState {
+    /// The cell cursor (arrow keys, editing, copying one value).
     selected: Option<(RowId, usize)>,
+    /// Whole rows picked in the `#` column; when not empty, copy and delete act on them.
+    rows: RowSelection,
     editing: Option<Editing>,
     widths: Vec<f32>,
     /// Bumped when new data arrives so egui forgets old column widths.
@@ -55,8 +65,10 @@ impl GridState {
         *self = GridState { generation: self.generation + 1, ..Default::default() };
     }
 
+    /// Selects a cell, dropping any whole-row selection.
     pub fn select(&mut self, row: RowId, col: usize) {
         self.selected = Some((row, col));
+        self.rows = RowSelection::default();
     }
 
     /// Drops an in-progress cell edit without recording it.
@@ -64,9 +76,59 @@ impl GridState {
         self.editing = None;
     }
 
-    pub fn selected_row(&self) -> Option<RowId> {
-        self.selected.map(|(r, _)| r)
+    /// Rows that row actions apply to, unordered: the selected rows, else the
+    /// row of the selected cell.
+    pub fn chosen_rows(&self) -> Vec<RowId> {
+        if self.rows.is_empty() { self.selected.map(|(r, _)| r).into_iter().collect() } else { self.rows.rows().to_vec() }
     }
+
+    /// Forgets the row selection, e.g. after added rows were removed and their ids moved.
+    pub fn clear_row_selection(&mut self) {
+        self.rows = RowSelection::default();
+    }
+
+    /// Rows that row actions (copy, delete) apply to, in display order: the
+    /// selected rows, else the row of the selected cell.
+    pub fn target_rows(&self, view: &GridView<'_>) -> Vec<RowId> {
+        if self.rows.is_empty() {
+            self.selected.map(|(r, _)| r).into_iter().collect()
+        } else {
+            self.rows.in_display_order(|r| view.display_index(r))
+        }
+    }
+
+    /// Applies a click on `row`'s number. The cell cursor follows to that row.
+    fn click_row(&mut self, view: &GridView<'_>, row: RowId, mode: ClickMode) {
+        self.rows = self.rows.clicked(row, mode, |r| view.display_index(r), |i| view.row_id(i));
+        let col = self.selected.map_or(0, |(_, c)| c);
+        self.selected = Some((row, col));
+    }
+
+    /// `click_row` for a grid shown in load order (no client-side sort).
+    #[cfg(feature = "dev-tools")]
+    pub fn click_row_in_load_order(&mut self, row: usize, mode: ClickMode) {
+        self.rows = self.rows.clicked(RowId::Existing(row), mode, |r| match r {
+            RowId::Existing(i) => i,
+            RowId::New(i) => usize::MAX - i,
+        }, RowId::Existing);
+        let col = self.selected.map_or(0, |(_, c)| c);
+        self.selected = Some((RowId::Existing(row), col));
+    }
+
+    /// Right-clicking keeps a selection that includes `row`, otherwise selects `row` alone.
+    fn context_row(&mut self, view: &GridView<'_>, row: RowId) {
+        if !self.rows.contains(row) {
+            self.click_row(view, row, ClickMode::Replace);
+        }
+    }
+}
+
+/// Delete actions for `rows`, last first, so removing an added row does not
+/// shift the index of the added rows still to delete.
+pub fn delete_actions(rows: &[RowId]) -> Vec<GridAction> {
+    let mut rows = rows.to_vec();
+    rows.sort_unstable_by(|a, b| b.cmp(a));
+    rows.into_iter().map(GridAction::DeleteRow).collect()
 }
 
 /// What the user asked for this frame.
@@ -147,6 +209,7 @@ pub fn show(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, view:
     let number_width = row_number_width(ui, view.first_row_number + view.row_count());
     let arrow_pressed = ui.input(|i| i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::ArrowUp));
     let scroll_to = state.selected.filter(|_| arrow_pressed).map(|(row, _)| view.display_index(row));
+    let click_mode = ui.input(|i| ClickMode::from_modifiers(&i.modifiers));
     egui::ScrollArea::horizontal().id_salt(("grid-h", &id)).show(ui, |ui| {
         let mut table = TableBuilder::new(ui)
             .id_salt(("grid", &id, state.generation))
@@ -180,27 +243,38 @@ pub fn show(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, view:
                 body.rows(row_height, view.row_count(), |mut row| {
                     let display_index = row.index();
                     let row_id = view.row_id(display_index);
-                    let deleted = matches!(row_id, RowId::Existing(r) if view.edits.is_some_and(|e| e.is_deleted(r)));
-                    row.col(|ui| {
+                    let deleted = is_deleted(view, row_id);
+                    row.set_selected(state.rows.contains(row_id));
+                    let (_, number) = row.col(|ui| {
                         let label = match row_id {
                             RowId::New(_) => "+".to_owned(),
                             RowId::Existing(_) => (view.first_row_number + display_index + 1).to_string(),
                         };
                         ui.label(RichText::new(label).monospace().color(palette(ui).weak));
                     });
+                    if number.clicked() {
+                        state.click_row(view, row_id, click_mode);
+                    }
+                    number.context_menu(|ui| {
+                        state.context_row(view, row_id);
+                        let rows = state.target_rows(view);
+                        row_menu(ui, view, &rows, editable, &mut actions);
+                    });
                     for col in 0..view.data.columns.len() {
                         let (_, response) = row.col(|ui| {
                             cell_ui(ui, view, state, row_id, col, deleted, &mut actions);
                         });
                         if response.clicked() {
-                            state.selected = Some((row_id, col));
+                            state.select(row_id, col);
                         }
                         if editable && !deleted && response.double_clicked() {
                             start_editing(view, state, row_id, col);
                         }
                         response.context_menu(|ui| {
-                            state.selected = Some((row_id, col));
-                            context_menu(ui, view, row_id, col, deleted, editable, &mut actions);
+                            if !state.rows.contains(row_id) {
+                                state.select(row_id, col);
+                            }
+                            context_menu(ui, view, state, row_id, col, editable, &mut actions);
                         });
                     }
                 });
@@ -232,8 +306,12 @@ fn cell_ui(
     };
     if let Some(color) = background {
         ui.painter().rect_filled(rect, 0.0, color);
+        // The row highlight is painted under the cell, so repeat it over the edit colour.
+        if let Some(fill) = ui.visuals().table.selected_row_fill.filter(|_| state.rows.contains(row)) {
+            ui.painter().rect_filled(rect, 0.0, fill);
+        }
     }
-    if state.selected == Some((row, col)) {
+    if state.rows.is_empty() && state.selected == Some((row, col)) {
         ui.painter().rect_stroke(rect.shrink(1.0), 0.0, ui.visuals().selection.stroke, egui::StrokeKind::Inside);
     }
 
@@ -286,12 +364,13 @@ fn header_cell(ui: &mut egui::Ui, view: &GridView<'_>, i: usize) -> bool {
     ui.add(egui::Button::new(label).frame(false)).on_hover_text(hover).clicked()
 }
 
+/// Menu for a cell: copy its value, NULL it, then the row actions.
 fn context_menu(
     ui: &mut egui::Ui,
     view: &GridView<'_>,
+    state: &GridState,
     row: RowId,
     col: usize,
-    deleted: bool,
     editable: bool,
     actions: &mut Vec<GridAction>,
 ) {
@@ -299,47 +378,62 @@ fn context_menu(
         ui.ctx().copy_text(view.value(row, col).cloned().flatten().unwrap_or_default());
         ui.close();
     }
-    if ui.button("行をコピー（TSV）").clicked() {
-        let cells = view.row_cells(row);
-        ui.ctx().copy_text(rows_as_tsv(&view.data.columns, &[&cells], false));
+    if editable && !is_deleted(view, row) && ui.button("NULLに設定").clicked() {
+        actions.push(GridAction::SetCell(row, col, None));
         ui.close();
     }
-    if ui.button("列名付きで行をコピー").clicked() {
-        let cells = view.row_cells(row);
-        ui.ctx().copy_text(rows_as_tsv(&view.data.columns, &[&cells], true));
+    ui.separator();
+    row_menu(ui, view, &state.target_rows(view), editable, actions);
+}
+
+/// Copy, delete and restore for the selected rows (or the clicked row).
+fn row_menu(ui: &mut egui::Ui, view: &GridView<'_>, rows: &[RowId], editable: bool, actions: &mut Vec<GridAction>) {
+    let count = if rows.len() > 1 { format!("{} 行を", rows.len()) } else { "行を".to_owned() };
+    if ui.button(format!("{count}コピー（TSV）")).clicked() {
+        ui.ctx().copy_text(rows_tsv(view, rows, false));
+        ui.close();
+    }
+    if ui.button(format!("列名付きで{count}コピー")).clicked() {
+        ui.ctx().copy_text(rows_tsv(view, rows, true));
         ui.close();
     }
     if ui.button("全行をコピー（TSV）").clicked() {
-        let rows: Vec<Vec<Cell>> = (0..view.row_count()).map(|i| view.row_cells(view.row_id(i))).collect();
-        let refs: Vec<&Vec<Cell>> = rows.iter().collect();
-        ui.ctx().copy_text(rows_as_tsv(&view.data.columns, &refs, true));
+        let all: Vec<RowId> = (0..view.row_count()).map(|i| view.row_id(i)).collect();
+        ui.ctx().copy_text(rows_tsv(view, &all, true));
         ui.close();
     }
     if !editable {
         return;
     }
-    ui.separator();
-    if !deleted && ui.button("NULLに設定").clicked() {
-        actions.push(GridAction::SetCell(row, col, None));
+    let (deleted, live): (Vec<RowId>, Vec<RowId>) = rows.iter().partition(|&&r| is_deleted(view, r));
+    if !live.is_empty() || !deleted.is_empty() {
+        ui.separator();
+    }
+    if !deleted.is_empty() && ui.button("削除を取り消す").clicked() {
+        actions.extend(deleted.iter().filter_map(|r| match r {
+            RowId::Existing(i) => Some(GridAction::RestoreRow(*i)),
+            RowId::New(_) => None,
+        }));
         ui.close();
     }
-    match row {
-        RowId::Existing(r) if deleted => {
-            if ui.button("削除を取り消す").clicked() {
-                actions.push(GridAction::RestoreRow(r));
-                ui.close();
-            }
-        }
-        _ => {
-            if ui.button("行を削除").clicked() {
-                actions.push(GridAction::DeleteRow(row));
-                ui.close();
-            }
-        }
+    if !live.is_empty() && ui.button(format!("{count}削除")).clicked() {
+        actions.extend(delete_actions(&live));
+        ui.close();
     }
 }
 
-/// Arrow keys move the selection, Enter edits, Cmd+C copies, Delete marks the row.
+fn rows_tsv(view: &GridView<'_>, rows: &[RowId], with_header: bool) -> String {
+    let cells: Vec<Vec<Cell>> = rows.iter().map(|&r| view.row_cells(r)).collect();
+    let refs: Vec<&Vec<Cell>> = cells.iter().collect();
+    rows_as_tsv(&view.data.columns, &refs, with_header)
+}
+
+fn is_deleted(view: &GridView<'_>, row: RowId) -> bool {
+    matches!(row, RowId::Existing(r) if view.edits.is_some_and(|e| e.is_deleted(r)))
+}
+
+/// Arrow keys move the cell cursor (leaving row selection), Enter edits, Cmd+C copies
+/// the cell or the selected rows, Cmd+Backspace marks the rows deleted.
 fn handle_keys(ui: &egui::Ui, view: &GridView<'_>, state: &mut GridState, actions: &mut Vec<GridAction>) {
     let Some((row, col)) = state.selected else { return };
     let text_has_focus = ui.ctx().memory(|m| m.focused().is_some());
@@ -357,8 +451,10 @@ fn handle_keys(ui: &egui::Ui, view: &GridView<'_>, state: &mut GridState, action
             i.modifiers.command && i.key_pressed(Key::Backspace),
         )
     });
-    if copy {
+    if copy && state.rows.is_empty() {
         ui.ctx().copy_text(view.value(row, col).cloned().flatten().unwrap_or_default());
+    } else if copy {
+        ui.ctx().copy_text(rows_tsv(view, &state.target_rows(view), false));
     }
     let index = view.display_index(row);
     let last_row = view.row_count().saturating_sub(1);
@@ -371,21 +467,21 @@ fn handle_keys(ui: &egui::Ui, view: &GridView<'_>, state: &mut GridState, action
         _ => None,
     };
     if let Some((i, c)) = moved {
-        state.selected = Some((view.row_id(i), c));
+        state.select(view.row_id(i), c);
     }
     let editable = view.edits.is_some() && view.editable;
-    let deleted = matches!(row, RowId::Existing(r) if view.edits.is_some_and(|e| e.is_deleted(r)));
-    if editable && enter && !deleted {
+    if editable && enter && !is_deleted(view, row) {
         start_editing(view, state, row, col);
     }
     if editable && delete {
-        actions.push(GridAction::DeleteRow(row));
+        let live: Vec<RowId> = state.target_rows(view).into_iter().filter(|&r| !is_deleted(view, r)).collect();
+        actions.extend(delete_actions(&live));
     }
 }
 
 fn start_editing(view: &GridView<'_>, state: &mut GridState, row: RowId, col: usize) {
     let text = view.value(row, col).cloned().flatten().unwrap_or_default();
-    state.selected = Some((row, col));
+    state.select(row, col);
     state.editing = Some(Editing { row, col, original: text.clone(), text, widget: None });
 }
 
@@ -443,6 +539,15 @@ fn row_number_width(ui: &egui::Ui, rows: usize) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delete_actions_remove_added_rows_last_first() {
+        let actions = delete_actions(&[RowId::New(0), RowId::Existing(4), RowId::New(2)]);
+        assert_eq!(
+            actions,
+            [GridAction::DeleteRow(RowId::New(2)), GridAction::DeleteRow(RowId::New(0)), GridAction::DeleteRow(RowId::Existing(4))]
+        );
+    }
 
     #[test]
     fn display_text_cuts_lines_and_length() {
